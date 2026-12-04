@@ -55,6 +55,67 @@ def test_ple_ngram_embedding_custom_op_uses_resident_weight(
     torch.testing.assert_close(output, expected)
 
 
+@pytest.mark.parametrize(
+    ("tokens", "starts", "context", "predecessors"),
+    [
+        ([8, 9], [0, 2], [[6, 7]], [[7, 6], [8, 7]]),
+        (
+            [8, 31, 9, 10, 11],
+            [0, 3, 3, 4, 4],
+            [[6, 7], [31, 31], [31, 14], [31, 31]],
+            [[7, 6], [8, 7], [31, 31], [14, 31], [31, 31]],
+        ),
+        ([], [0, 0], [[31, 31]], []),
+    ],
+    ids=["short-decode", "eos-empty-request-and-padding", "zero-tokens"],
+)
+def test_ple_ngram_hash_preserves_request_history(
+    monkeypatch: pytest.MonkeyPatch,
+    tokens: list[int],
+    starts: list[int],
+    context: list[list[int]],
+    predecessors: list[list[int]],
+) -> None:
+    config = ple_layer_module.Qwen4ExpTextConfig(
+        eos_token_id=31,
+        vocab_size=64,
+        ngram_size=3,
+        heads_per_ngram=2,
+        ngram_vocab_size_base=31,
+    )
+    embedding = torch.nn.Identity()
+    embedding.params_dtype = torch.long
+    ngram = ple_layer_module.Qwen4ExpNGramEmbedding(
+        config,
+        4,
+        0,
+        1024,
+        4,
+        "model.layers.0.ple",
+        "model.layers.0.ple",
+        embedding_factory=lambda *args, **kwargs: embedding,
+    )
+
+    def copy_ids(ids: torch.Tensor, output: torch.Tensor, layer_name: str) -> None:
+        output.copy_(ids)
+
+    monkeypatch.setattr(torch.ops.vllm, "qwen4_exp_amd_ple_ngram_embedding", copy_ids)
+    input_ids = torch.tensor(tokens, dtype=torch.long)
+    actual = ngram(input_ids, torch.tensor(starts), torch.tensor(context))
+
+    previous, second_previous = (
+        torch.tensor(predecessors, dtype=torch.long).reshape(-1, 2).unbind(dim=1)
+    )
+    current_mul, prev_mul, second_prev_mul = ngram.layer_multipliers.unbind()
+    bigram = (input_ids * current_mul) ^ (previous * prev_mul)
+    trigram = bigram ^ (second_previous * second_prev_mul)
+    mixed = torch.stack((bigram, bigram, trigram, trigram), dim=1)
+    expected = (
+        mixed.remainder(ngram.ngram_heads_vocab_sizes) + ngram.ngram_heads_offsets
+    )
+    torch.testing.assert_close(actual, expected)
+
+
 def _qsa_sparse_paged_attention_reference(
     q: torch.Tensor,
     k_cache: torch.Tensor,

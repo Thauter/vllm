@@ -259,9 +259,9 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         )
 
     @staticmethod
-    def _shift_precompute(
+    def _positions_since_previous_eos(
         tokens: torch.Tensor, eos_token_id: int
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    ) -> torch.Tensor:
         if tokens.dim() != 2:
             raise ValueError("tokens must be a 2D tensor")
         batch_size, seq_len = tokens.shape
@@ -275,23 +275,7 @@ class Qwen4ExpNGramEmbedding(nn.Module):
             ],
             dim=1,
         )
-        return positions, positions.unsqueeze(0) - previous_eos - 1
-
-    @staticmethod
-    def _shift_apply(
-        tokens: torch.Tensor,
-        positions: torch.Tensor,
-        position_in_segment: torch.Tensor,
-        shift: int,
-        eos_token_id: int,
-    ) -> torch.Tensor:
-        if shift == 0:
-            return tokens
-        source = positions - shift
-        gather_indices = source.clamp_min(0).unsqueeze(0).expand(tokens.shape[0], -1)
-        shifted = tokens.gather(1, gather_indices)
-        valid = (source.unsqueeze(0) >= 0) & (position_in_segment >= shift)
-        return torch.where(valid, shifted, tokens.new_full((), eos_token_id))
+        return positions.unsqueeze(0) - previous_eos - 1
 
     def forward(
         self,
@@ -315,7 +299,9 @@ class Qwen4ExpNGramEmbedding(nn.Module):
             )
 
         positions = self.positions_buffer[:num_tokens]
-        packed = self.padded_buffer[:num_reqs]
+        # Each request has at most num_tokens query tokens, including padding.
+        # Decode often uses only one or two columns of the configured workspace.
+        packed = self.padded_buffer[:num_reqs, :num_tokens]
         packed.fill_(self.eos_token_id)
         request_indices = torch.searchsorted(query_start_loc, positions, right=True) - 1
         request_indices.clamp_(max=num_reqs - 1)
@@ -328,34 +314,23 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         )
 
         context = torch.cat([ngram_context, packed], dim=-1)
-        positions_2d, position_in_segment = self._shift_precompute(
-            context, self.eos_token_id
-        )
-        shifted = [context]
-        for shift in range(1, self.ngram_size):
-            shifted.append(
-                self._shift_apply(
-                    context,
-                    positions_2d,
-                    position_in_segment,
-                    shift,
-                    self.eos_token_id,
-                )
-            )
         adjusted_columns = columns + self.ngram_size - 1
+        available_history = self._positions_since_previous_eos(
+            context, self.eos_token_id
+        )[request_indices, adjusted_columns]
+        mixed = context[request_indices, adjusted_columns] * self.layer_multipliers[0]
         id_blocks = []
-        for ngram in range(2, self.ngram_size + 1):
-            start = (ngram - 2) * self.heads_per_ngram
+        for shift in range(1, self.ngram_size):
+            previous = context[request_indices, adjusted_columns - shift]
+            previous = torch.where(
+                available_history >= shift, previous, self.eos_token_id
+            )
+            mixed = torch.bitwise_xor(mixed, previous * self.layer_multipliers[shift])
+            start = (shift - 1) * self.heads_per_ngram
             end = start + self.heads_per_ngram
-            mixed = shifted[0] * self.layer_multipliers[0]
-            for index in range(1, ngram):
-                mixed = torch.bitwise_xor(
-                    mixed, shifted[index] * self.layer_multipliers[index]
-                )
             sizes = self.ngram_heads_vocab_sizes[start:end]
             offsets = self.ngram_heads_offsets[start:end]
-            ids = torch.remainder(mixed.unsqueeze(-1), sizes) + offsets
-            id_blocks.append(ids[request_indices, adjusted_columns])
+            id_blocks.append(torch.remainder(mixed.unsqueeze(-1), sizes) + offsets)
         ngram_ids = torch.cat(id_blocks, dim=-1)
         output = ngram_ids.new_empty(
             (ngram_ids.shape[0], self.embedding_dim),
