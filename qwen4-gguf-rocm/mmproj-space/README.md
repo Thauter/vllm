@@ -22,7 +22,7 @@ it changes Python routing for the owning thread until its context exits.
 
 The capability fails closed outside the tested distributions: vLLM
 0.30.0+rocm723, torch 2.12.0+git6bbd260, gguf 0.19.0 and
-vllm-gguf-plugin 0.0.5. Two relevant vLLM vision API source files and four plugin API source files are checked
+vllm-gguf-plugin 0.0.5 or 0.0.5+pairedq8. Two relevant vLLM vision API source files and four plugin API source files are checked
 against upstream plugin commit 497542d12327a67f806345438238ea702cadd824.
 Update the guard only after reviewing upstream API changes and rerunning the
 compatibility tests. A matching version/hash is not proof of full inference

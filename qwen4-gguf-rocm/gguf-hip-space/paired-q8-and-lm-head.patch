@@ -1,0 +1,193 @@
+diff --git a/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh b/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh
+new file mode 100644
+index 0000000..f9f1c73
+--- /dev/null
++++ b/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh
+@@ -0,0 +1,116 @@
++#pragma once
++
++// Two activations share one packed weight row while retaining their
++// independent dot products and warp reductions.
++static __device__ __forceinline__ void dot_q6k_two_q8(
++    const block_q6_K* weight, const block_q8_1* vec0,
++    const block_q8_1* vec1, const int iqs, float& sum0, float& sum1) {
++  const int subblock = iqs / (QI6_K / 2);
++  const int local_slot = iqs % (QI6_K / 2);
++  const int activation_offset = 2 * QR6_K * subblock + local_slot / (QI6_K / 4);
++  const int scale_offset = (QI6_K / 4) * subblock + local_slot / (QI6_K / 8);
++  const int high_shift = 2 * (local_slot / (QI6_K / 4));
++  const int low = get_int_from_uint8(weight->ql, iqs);
++  const int high = get_int_from_uint8(
++      weight->qh, (QI6_K / 4) * subblock + iqs % (QI6_K / 4)) >> high_shift;
++  const int8_t* scales = weight->scales + scale_offset;
++  const float delta = __half2float(weight->d);
++  float subtotal0 = 0.0f;
++  float subtotal1 = 0.0f;
++#pragma unroll
++  for (int i = 0; i < QR6_K; ++i) {
++    const int lo = (low >> (4 * i)) & 0x0F0F0F0F;
++    const int hi = ((high >> (4 * i)) << 4) & 0x30303030;
++    const int values = __vsubss4((lo | hi), 0x20202020);
++    const int scale = scales[4 * i];
++    const block_q8_1& activation0 = vec0[activation_offset + 2 * i];
++    const block_q8_1& activation1 = vec1[activation_offset + 2 * i];
++    const int a0 = get_int_from_int8_aligned(activation0.qs, iqs % QI8_1);
++    const int a1 = get_int_from_int8_aligned(activation1.qs, iqs % QI8_1);
++    subtotal0 += __low2float(activation0.ds) * (__dp4a(values, a0, 0) * scale);
++    subtotal1 += __low2float(activation1.ds) * (__dp4a(values, a1, 0) * scale);
++  }
++  sum0 += delta * subtotal0;
++  sum1 += delta * subtotal1;
++}
++
++static __device__ __forceinline__ void dot_q8_two_q8(
++    const block_q8_0* weight, const block_q8_1* vec0,
++    const block_q8_1* vec1, const int iqs, float& sum0, float& sum1) {
++  int dot0 = 0;
++  int dot1 = 0;
++#pragma unroll
++  for (int i = 0; i < VDR_Q8_0_Q8_1_MMVQ; ++i) {
++    const int packed = get_int_from_int8(weight->qs, iqs + i);
++    const int a0 = get_int_from_int8_aligned(vec0->qs, iqs + i);
++    const int a1 = get_int_from_int8_aligned(vec1->qs, iqs + i);
++    dot0 = __dp4a(packed, a0, dot0);
++    dot1 = __dp4a(packed, a1, dot1);
++  }
++  const float delta = __half2float(weight->d);
++  sum0 += (delta * __low2float(vec0->ds)) * dot0;
++  sum1 += (delta * __low2float(vec1->ds)) * dot1;
++}
++
++template <typename scalar_t, int qk, int qi, int vdr, typename weight_t,
++          void (*dot_two)(const weight_t*, const block_q8_1*, const block_q8_1*,
++                          int, float&, float&)>
++static __global__ void mul_mat_two_vec_q8_1(
++    const weight_t* __restrict__ weights,
++    const block_q8_1* __restrict__ activations,
++    scalar_t* __restrict__ dst, const int rows, const int cols) {
++  const int row = blockIdx.x * blockDim.y + threadIdx.y;
++  if (row >= rows) {
++    return;
++  }
++
++  const int padded_cols = (cols + 511) / 512 * 512;
++  const int blocks_per_row = cols / qk;
++  const int blocks_per_warp = vdr * WARP_SIZE / qi;
++  const int weight_slot = vdr * (threadIdx.x % (qi / vdr));
++  const block_q8_1* vec1 = activations + padded_cols / QK8_1;
++  float sum0 = 0.0f;
++  float sum1 = 0.0f;
++  for (int block = threadIdx.x / (qi / vdr); block < blocks_per_row;
++       block += blocks_per_warp) {
++    const int offset = block * (qk / QK8_1);
++    dot_two(
++        weights + row * blocks_per_row + block,
++        activations + offset, vec1 + offset, weight_slot, sum0, sum1);
++  }
++
++#pragma unroll
++  for (int mask = WARP_SIZE / 2; mask > 0; mask >>= 1) {
++    sum0 += VLLM_SHFL_XOR_SYNC(sum0, mask);
++    sum1 += VLLM_SHFL_XOR_SYNC(sum1, mask);
++  }
++
++  if (threadIdx.x == 0) {
++    dst[row] = sum0;
++    dst[rows + row] = sum1;
++  }
++}
++
++template <typename scalar_t>
++static void launch_two_vec_q6_k_q8_1(
++    const void* weights, const void* activations, scalar_t* dst, int rows,
++    int cols, cudaStream_t stream) {
++  const dim3 blocks(rows, 1, 1);
++  const dim3 threads(WARP_SIZE, 1, 1);
++  mul_mat_two_vec_q8_1<scalar_t, QK_K, QI6_K, VDR_Q6_K_Q8_1_MMVQ,
++                       block_q6_K, dot_q6k_two_q8><<<blocks, threads, 0, stream>>>(
++      static_cast<const block_q6_K*>(weights),
++      static_cast<const block_q8_1*>(activations), dst, rows, cols);
++}
++
++template <typename scalar_t>
++static void launch_two_vec_q8_0_q8_1(
++    const void* weights, const void* activations, scalar_t* dst, int rows,
++    int cols, cudaStream_t stream) {
++  const dim3 blocks(rows, 1, 1);
++  const dim3 threads(WARP_SIZE, 1, 1);
++  mul_mat_two_vec_q8_1<scalar_t, QK8_0, QI8_0, VDR_Q8_0_Q8_1_MMVQ,
++                       block_q8_0, dot_q8_two_q8><<<blocks, threads, 0, stream>>>(
++      static_cast<const block_q8_0*>(weights),
++      static_cast<const block_q8_1*>(activations), dst, rows, cols);
++}
+diff --git a/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu b/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu
+index 49aec30..fcf886f 100644
+--- a/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu
++++ b/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu
+@@ -1,6 +1,10 @@
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
+
++#ifdef USE_ROCM
++#include <cstdlib>
++#endif
++
+ #include <torch/csrc/inductor/aoti_torch/c/shim.h>
+ #include <torch/csrc/stable/accelerator.h>
+ #include <torch/csrc/stable/ops.h>
+@@ -13,6 +17,9 @@
+ #include "vecdotq.cuh"
+ #include "dequantize.cuh"
+ #include "mmvq.cuh"
++#ifdef USE_ROCM
++#include "dense_paired_mmvq.cuh"
++#endif
+ #include "mmq.cuh"
+ #include "moe.cuh"
+ #include "moe_vec.cuh"
+@@ -101,6 +108,13 @@ Tensor ggml_dequantize(Tensor W,  // quant weight
+   return DW;
+ }
+
++#ifdef USE_ROCM
++static bool paired_dense_enabled(const char* flag) {
++  const char* value = std::getenv(flag);
++  return value != nullptr && value[0] == '1' && value[1] == '\0';
++}
++#endif
++
+ Tensor ggml_mul_mat_vec_a8(Tensor W,  // quant weight
+                            Tensor X,  // input
+                            int64_t type, int64_t row) {
+@@ -138,6 +152,15 @@ Tensor ggml_mul_mat_vec_a8(Tensor W,  // quant weight
+             (scalar_t*)Y.data_ptr(), col, row, vecs, stream);
+         break;
+       case 8:
++#ifdef USE_ROCM
++        if (vecs == 2 && col >= 1024 && col % QK8_0 == 0 && row >= 1024 &&
++            W.sizes()[0] == row && paired_dense_enabled("VLLM_GGUF_PAIRED_Q8")) {
++          launch_two_vec_q8_0_q8_1<scalar_t>(
++              W.data_ptr(), quant_X.data_ptr(),
++              (scalar_t*)Y.data_ptr(), row, col, stream);
++          break;
++        }
++#endif
+         mul_mat_vec_q8_0_q8_1_cuda<scalar_t>(
+             (void*)W.data_ptr(), (void*)quant_X.data_ptr(),
+             (scalar_t*)Y.data_ptr(), col, row, vecs, stream);
+@@ -163,6 +186,15 @@ Tensor ggml_mul_mat_vec_a8(Tensor W,  // quant weight
+             (scalar_t*)Y.data_ptr(), col, row, vecs, stream);
+         break;
+       case 14:
++#ifdef USE_ROCM
++        if (vecs == 2 && col == 2048 && row == 248320 &&
++            W.sizes()[0] == row && paired_dense_enabled("VLLM_GGUF_PAIRED_LM_HEAD")) {
++          launch_two_vec_q6_k_q8_1<scalar_t>(
++              W.data_ptr(), quant_X.data_ptr(),
++              (scalar_t*)Y.data_ptr(), row, col, stream);
++          break;
++        }
++#endif
+         mul_mat_vec_q6_K_q8_1_cuda<scalar_t>(
+             (void*)W.data_ptr(), (void*)quant_X.data_ptr(),
+             (scalar_t*)Y.data_ptr(), col, row, vecs, stream);

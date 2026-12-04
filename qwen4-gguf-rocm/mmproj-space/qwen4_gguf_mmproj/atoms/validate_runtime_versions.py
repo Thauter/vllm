@@ -12,12 +12,13 @@ def validate(versions: dict[str, str]) -> None:
         raise RuntimeError(f"unsupported vllm version {vllm_version!r}")
 
     expected = {
-        "vllm-gguf-plugin": "0.0.5",
-        "gguf": "0.19.0",
-        "torch": "2.12.0+git6bbd260",
+        "vllm-gguf-plugin": ("0.0.5", "0.0.5+pairedq8"),
+        "gguf": ("0.19.0",),
+        "torch": ("2.12.0+git6bbd260",),
     }
-    for name, value in expected.items():
-        if versions.get(name) != value:
+    for name, values in expected.items():
+        if versions.get(name) not in values:
             raise RuntimeError(
-                f"unsupported {name} version {versions.get(name)!r}; expected {value!r}"
+                f"unsupported {name} version {versions.get(name)!r}. "
+                f"Expected one of {values!r}"
             )
