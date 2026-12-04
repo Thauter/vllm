@@ -40,3 +40,9 @@ model-chain test passed in that overlay. This is not a build of the fork's
 native extensions and is not full-model inference.
 
 See engine-space/README.md for the real text smoke test and command.
+
+A dry run of merging official v0.31.0 into the text and image commit
+ce6267e05 reported 12 file conflicts. Eleven were also present when merging
+the unmodified official v0.30.0 tag into v0.31.0. The additional conflict was
+the AMD PLE construction hook. This dry run did not change the checked-out
+branch or validate inference on v0.31.0.
