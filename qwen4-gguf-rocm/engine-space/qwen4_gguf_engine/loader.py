@@ -30,10 +30,17 @@ class Qwen4GGUFLoader(BaseModelLoader):
     def __init__(self, load_config: LoadConfig) -> None:
         super().__init__(load_config)
         extra = load_config.model_loader_extra_config
-        if not {"checkpoint_index"} <= set(extra) <= {"checkpoint_index", "mmproj"}:
+        if (
+            not {"checkpoint_index"}
+            <= set(extra)
+            <= {"checkpoint_index", "mmproj", "ple_storage"}
+        ):
             raise ValueError(
-                "Qwen4 GGUF loader expects checkpoint_index and optional mmproj"
+                "Expected checkpoint_index, optional mmproj and ple_storage"
             )
+        self.ple_storage = extra.get("ple_storage", "disk")
+        if self.ple_storage not in ("disk", "resident"):
+            raise ValueError("ple_storage must be disk or resident")
         self.index = Path(extra["checkpoint_index"])
         self.mmproj = Path(extra["mmproj"]) if "mmproj" in extra else None
         self.vision_plan = None
@@ -56,7 +63,7 @@ class Qwen4GGUFLoader(BaseModelLoader):
     def create_model(
         self, vllm_config: VllmConfig, model_config: ModelConfig, prefix: str = ""
     ):
-        with configure(self.paths, vllm_config):
+        with configure(self.paths, vllm_config, storage=self.ple_storage):
             model = super().create_model(vllm_config, model_config, prefix)
         recursive_replace_vocab_modules(model, vllm_config.quant_config, prefix=prefix)
         return model

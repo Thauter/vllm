@@ -1,18 +1,25 @@
 """Validate installed text and image generation with Qwen4 MTP enabled."""
 
-import sys
+import argparse
 from pathlib import Path
 
 from PIL import Image
 from qwen4_gguf_engine.atoms.read_speculative_metrics import read
 from qwen4_gguf_engine.contracts.config_to_engine import open_engine
+from qwen4_ple.vllm_adapter import Qwen4PLEGather
 
 from vllm import SamplingParams
 from vllm.plugins import load_general_plugins
 
 
 def main(
-    config: Path, shard: Path, index: Path, tokenizer: Path, projector: Path
+    config: Path,
+    shard: Path,
+    index: Path,
+    tokenizer: Path,
+    projector: Path,
+    *,
+    ple_storage: str = "disk",
 ) -> None:
     load_general_plugins()
     with open_engine(
@@ -24,7 +31,19 @@ def main(
         gpu_memory_utilization=0.45,
         mmproj=projector,
         mtp=True,
+        ple_storage=ple_storage,
     ) as engine:
+        if ple_storage == "resident":
+            (packed_bytes,) = engine.apply_model(
+                lambda model: [
+                    module._packed_table.numel()
+                    for module in model.modules()
+                    if isinstance(module, Qwen4PLEGather)
+                    and module._packed_table is not None
+                ]
+            )
+            assert len(packed_bytes) == 1 and packed_bytes[0] > 0, packed_bytes
+            print(f"Resident packed PLE bytes: {packed_bytes[0]}")
         text = engine.generate(
             ["The capital of France is"],
             SamplingParams(temperature=0, max_tokens=16),
@@ -62,4 +81,8 @@ def main(
 
 
 if __name__ == "__main__":
-    main(*(Path(name) for name in sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("config", "shard", "index", "tokenizer", "projector"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--ple-storage", choices=("disk", "resident"), default="disk")
+    main(**vars(parser.parse_args()))

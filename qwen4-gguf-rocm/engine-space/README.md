@@ -77,3 +77,13 @@ blue response still completes. The draft uses text embeddings and the
 target's hidden states. The run used a 256-token context and disabled
 prefix caching. Model loading, including vision and the draft, used
 24.69 GiB; the KV cache uses additional memory.
+
+## GPU-resident PLE
+
+On a single ROCm GPU with sufficient memory, add `--ple-storage resident`
+to the generation command. The loader validates and uploads the original
+packed IQ4_NL table in bounded chunks. vLLM counts it when sizing the KV
+cache. For the verified UD-Q4_K_XL snapshot this adds 10.73 GiB of GPU
+memory. The table stays bound to the checkpoint loaded by that engine.
+The default `--ple-storage disk` reads packed rows on demand and uses less
+GPU memory. Both options use eager execution and the same GGUF decoder.

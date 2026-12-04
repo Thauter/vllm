@@ -20,6 +20,7 @@ def main() -> None:
     cli.add_argument("--mmproj", type=Path)
     cli.add_argument("--image", type=Path)
     cli.add_argument("--mtp", action="store_true")
+    cli.add_argument("--ple-storage", choices=("disk", "resident"), default="disk")
     cli.add_argument("--max-tokens", default=16, type=int)
     args = cli.parse_args()
     if not current_platform.is_rocm():
@@ -30,6 +31,8 @@ def main() -> None:
         args.mmproj is not None or args.image is not None or args.mtp
     ):
         cli.error("Image or MTP generation requires --prompt")
+    if args.prompt is None and args.ple_storage != "disk":
+        cli.error("--ple-storage=resident requires --prompt")
     if args.prompt is not None:
         if args.checkpoint_index is None or args.tokenizer is None:
             cli.error("Text generation requires --checkpoint-index and --tokenizer")
@@ -47,6 +50,7 @@ def main() -> None:
             mmproj=args.mmproj,
             image=args.image,
             mtp=args.mtp,
+            ple_storage=args.ple_storage,
         )
         print("Token IDs:", response.token_ids)
         print("Completion:", response.text)

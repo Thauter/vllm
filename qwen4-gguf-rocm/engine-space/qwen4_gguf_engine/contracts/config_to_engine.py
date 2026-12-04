@@ -22,6 +22,7 @@ def open_engine(
     gpu_memory_utilization: float,
     mmproj: Path | None = None,
     mtp: bool = False,
+    ple_storage: str = "disk",
 ) -> Iterator[LLM]:
     if envs.VLLM_ENABLE_V1_MULTIPROCESSING:
         raise ValueError("Use VLLM_ENABLE_V1_MULTIPROCESSING=0 for this local runner")
@@ -36,7 +37,8 @@ def open_engine(
         image_mode=mmproj is not None,
     ) as args:
         args.model_loader_extra_config = {
-            "checkpoint_index": str(checkpoint_index.absolute())
+            "checkpoint_index": str(checkpoint_index.absolute()),
+            "ple_storage": ple_storage,
         }
         if mmproj is not None:
             args.model_loader_extra_config["mmproj"] = str(mmproj.absolute())
