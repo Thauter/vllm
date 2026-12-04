@@ -1,0 +1,38 @@
+# Experimental Qwen4 GGUF and ROCm work
+
+This directory contains work in progress for a maintained vLLM fork. It is not
+a complete model integration and is not installed into Unsloth Studio.
+A fail-closed adapter must reject model weights or capabilities not yet checked.
+
+The surrounding Git checkout is based on official vLLM v0.30.0
+(ced6857afa0ea7b2e3f0846a62e1394e90f15607), on branch
+thauter/qwen4-gguf-rocm, with the official repository configured as upstream.
+The checkout retains Git history but uses partial clone: some historical Git
+objects may require a network connection. The installed ROCm wheel reports
+0.30.0+rocm723; several relevant Qwen4/vision files match this tag byte-for-byte,
+but the complete wheel's originating commit was not established.
+
+The GGUF plugin is a distinct upstream project; its tested source commit is
+497542d12327a67f806345438238ea702cadd824. It must be built and version-tested
+against the selected vLLM/PyTorch/ROCm combination. The wheel and virtual
+environments are not checked into this repository.
+
+Before incorporating a new official version, preserve and review local changes,
+fetch upstream, merge the selected upstream tag or branch into a dedicated
+update branch, resolve actual conflicts, and repeat compatibility, GPU numeric,
+model and end-to-end tests. A merge or a matching package version alone does
+not establish correctness. The v0.30.0 tag and upstream main share history but
+the tag is not necessarily an ancestor of the current upstream main.
+
+The test environment .venv in this checkout currently references an external
+experimental environment and the installed Studio vLLM wheel; it does not prove
+that this checkout has been built or installed. Do not deploy to Studio until a
+matching build and complete model, MTP and multimodal tests pass.
+
+See each capability's README for input, output, error behavior, evidence,
+specific test commands and unfinished work.
+
+The source-test-space runner can explicitly load this checkout's vLLM Python
+modules while borrowing native extensions from the pinned ROCm wheel. The PLE
+model-chain test passed in that overlay. This is not a build of the fork's
+native extensions and is not full-model inference.
