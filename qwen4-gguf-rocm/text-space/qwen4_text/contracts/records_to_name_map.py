@@ -1,10 +1,14 @@
 """Validate every candidate and refuse a name map if any tensor is unknown."""
-from atoms.check_checkpoint_names import check_checkpoint_names
-from contracts.record_to_router_gate import run as map_router
-from contracts.record_to_linear_norm import run as map_norm
-from contracts.record_to_indexer_part import run as map_indexer
-from contracts.record_to_expert_part import run as map_expert
-from contracts.record_to_down_expert import run as map_down
+from qwen4_text.contracts.record_to_hc import run as map_hc
+from qwen4_text.contracts.record_to_hc_norm import run as map_hc_norm
+from qwen4_text.contracts.record_to_final_hc import run as map_final_hc
+from qwen4_text.contracts.record_to_ple import run as map_ple
+from qwen4_text.atoms.check_checkpoint_names import check_checkpoint_names
+from qwen4_text.contracts.record_to_router_gate import run as map_router
+from qwen4_text.contracts.record_to_linear_norm import run as map_norm
+from qwen4_text.contracts.record_to_indexer_part import run as map_indexer
+from qwen4_text.contracts.record_to_expert_part import run as map_expert
+from qwen4_text.contracts.record_to_down_expert import run as map_down
 
 def run(records, config, checkpoint_names):
     fields = ("hidden_size", "num_experts", "num_hidden_layers", "linear_value_head_dim",
@@ -38,6 +42,19 @@ def run(records, config, checkpoint_names):
         elif name.endswith(".ffn_down_exps.weight"):
             mapped = map_down(record, config)
             target, checkpoint_target = mapped if mapped else (None, None)
+        elif name.endswith((".hc_attn_norm.weight", ".hc_ffn_norm.weight")) or name == "output_hc_norm.weight":
+            mapped = map_hc_norm(record, config)
+            target, checkpoint_target = mapped if mapped else (None, None)
+        elif name in ("output_hc_down.weight", "output_hc_up.weight"):
+            mapped = map_final_hc(record, config)
+            target, checkpoint_target = mapped if mapped else (None, None)
+        elif ".ple_" in name and name.endswith(".weight"):
+            mapped = map_ple(record, config)
+            target, checkpoint_target = mapped if mapped else (None, None)
+        elif name.endswith((".hc_attn_down_inject.weight", ".hc_ffn_down_inject.weight",
+                            ".hc_attn_up.weight", ".hc_ffn_up.weight")):
+            mapped = map_hc(record, config)
+            target, checkpoint_target = mapped if mapped else (None, None)
         else:
             target = None
         if target is None:
@@ -46,7 +63,10 @@ def run(records, config, checkpoint_names):
             if target in targets:
                 raise ValueError(f"duplicate destination tensor: {target}")
             targets.add(target)
-            checkpoint_targets.add(checkpoint_target or target)
+            if isinstance(checkpoint_target, tuple):
+                checkpoint_targets.update(checkpoint_target)
+            else:
+                checkpoint_targets.add(checkpoint_target or target)
             result[name] = target
     check_checkpoint_names(checkpoint_targets, checkpoint_names)
     if unsupported:

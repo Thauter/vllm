@@ -10,7 +10,7 @@ import numpy as np
 from gguf import GGUFWriter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from contracts.adapter_to_registry import register_adapter
+from qwen4_text.contracts.adapter_to_registry import register_adapter
 from vllm_gguf_plugin.gguf_files import GGUFModelFiles
 import vllm_gguf_plugin.weights_adapter as registry
 

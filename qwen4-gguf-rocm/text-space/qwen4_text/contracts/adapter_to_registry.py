@@ -1,6 +1,6 @@
 """Temporarily register one prototype adapter in this experiment's process."""
 from contextlib import contextmanager
-from contracts.qwen4_adapter import Qwen4GGUFPrototype
+from qwen4_text.contracts.qwen4_adapter import Qwen4GGUFPrototype
 
 @contextmanager
 def register_adapter(checkpoint_names, *, fixture_only=False):

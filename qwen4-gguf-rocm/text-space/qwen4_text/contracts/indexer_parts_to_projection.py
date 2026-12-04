@@ -1,6 +1,6 @@
 """Buffer matching Q/K parts and pass each complete pair to the join atom."""
 import re
-from atoms.join_indexer_tensors import join_indexer_tensors
+from qwen4_text.atoms.join_indexer_tensors import join_indexer_tensors
 
 _PATTERN = re.compile(
     r"^(model\.language_model\.layers\.(\d+)\.self_attn\.indexer\.)"

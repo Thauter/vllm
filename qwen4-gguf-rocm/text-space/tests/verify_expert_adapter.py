@@ -10,8 +10,8 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from contracts.qwen4_adapter import Qwen4GGUFPrototype
-from contracts.records_to_name_map import run as map_records
+from qwen4_text.contracts.qwen4_adapter import Qwen4GGUFPrototype
+from qwen4_text.contracts.records_to_name_map import run as map_records
 from vllm_gguf_plugin.weight_utils import gguf_quant_weights_iterator_multi
 
 

@@ -6,7 +6,18 @@ upstream registry and class state on exit. It must not be used to start a model.
 Default mode refuses even an inventory made solely of recognized tensors;
 `fixture_only=True` is available only for explicit synthetic tests.
 
+The importable adapter is `qwen4_text.contracts.qwen4_adapter.Qwen4GGUFPrototype`;
+`qwen4_text` avoids cross-space `atoms` / `contracts` import collisions.
 The mapper recognizes:
+
+- Trunk HC down/inject and up projections: Q8_0/Q5_K are decoded via the CPU
+  gguf reference for vLLM's unquantized linears; down/inject is padded with
+  zero rows to a 16-row boundary. Final HC down/up are also decoded.
+- Trunk/final HC and PLE norms: subtract the converter's +1 only when the
+  result, cast to BF16 and used by the runtime's +1 norm, reproduces every
+  original GGUF effective scale exactly. Otherwise reject.
+- PLE BF16 key/value projections and F16 depthwise convolution; the latter
+  restores the singleton convolution group axis removed by the converter.
 
 - F32 `blk.N.ffn_gate_inp.weight` -> HF router gate, with GGUF dimensions
   [hidden_size, num_experts].
@@ -33,9 +44,10 @@ against the original HF safetensors weights.
 
 Unknown tensor, wrong shape/type, missing subset tensor, duplicate
 source/destination, incomplete or duplicated Q/K stream, and mmproj cause
-errors. The real two-shard Q4_K_XL inventory has 912 tensors: 210 candidates
-(40 router gates, 30 linear norms, 20 indexer Q/K parts and 120 expert gate/up/down
-parts) and 702 unsupported. PLE, vision, MTP and other layouts remain unimplemented.
+errors. The two GGUF shards contain 912 tensors including MTP and a large PLE row
+table. The isolated adapter remains fail-closed for unrecognized tensors; its
+backbone mapping is not complete. PLE row table and hash loading, vision and
+MTP are separate capabilities and are not enabled by this adapter.
 
 ## Reproduce tests
 
@@ -50,7 +62,7 @@ NATIVE="$HOME/.unsloth/studio/engines/vllm/env-dbdae1a425b9474a9eb5b9646304360f/
 export PYTHONPATH="$HOME/.unsloth/llama.cpp/gguf-py"
 export HSA_ENABLE_DXG_DETECTION=1 ROCPROFILER_REGISTER_ENABLED=0
 export LD_LIBRARY_PATH="$HOME/.unsloth/studio/wsl-rocm-bridge/opt/rocm-wsl/lib"
-for TEST in verify_adapter.py verify_indexer_adapter.py verify_expert_adapter.py verify_expert_loader_probe.py; do
+for TEST in verify_adapter.py verify_indexer_adapter.py verify_expert_adapter.py verify_expert_loader_probe.py verify_mapping_rejections.py verify_hc_adapter.py verify_real_hc_ple.py; do
   "$FORK/.venv/bin/python" "$FORK/qwen4-gguf-rocm/source-test-space/run.py" \
     --source-dir "$FORK/vllm" --native-dir "$NATIVE" \
     "$FORK/qwen4-gguf-rocm/text-space/tests/$TEST" || break
@@ -71,3 +83,10 @@ slices. `verify_expert_loader_probe.py` separately tests the current vLLM
 synthetic and selected real slices. The adapter and loader probes do not form
 a full model load. No GPU kernel output, original HF value equivalence or model
 inference is established by these checks.
+
+`verify_hc_adapter.py` tests a synthetic Q8 HC pair and real layer-0 HC
+projections through the plugin iterator. `verify_real_hc_ple.py` checks 91
+actual HC/PLE tensors including all 80 trunk norms, the final norm and three
+PLE norms with exact effective BF16 scales. `verify_mapping_rejections.py`
+checks invalid metadata, missing pairs, and non-reversible norms. This does not
+prove equality with original HF weights or establish full model inference.

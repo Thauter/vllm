@@ -8,9 +8,9 @@ import gguf
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from contracts.qwen4_adapter import Qwen4GGUFPrototype
-from contracts.record_to_indexer_part import run as map_part
-from contracts.records_to_name_map import run as map_records
+from qwen4_text.contracts.qwen4_adapter import Qwen4GGUFPrototype
+from qwen4_text.contracts.record_to_indexer_part import run as map_part
+from qwen4_text.contracts.records_to_name_map import run as map_records
 from vllm_gguf_plugin.weight_utils import gguf_quant_weights_iterator_multi
 
 

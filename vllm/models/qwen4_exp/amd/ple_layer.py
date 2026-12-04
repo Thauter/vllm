@@ -3,7 +3,7 @@
 """GPU-resident Qwen4Exp position-learning enhancement layers."""
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 import torch
 import torch.nn.functional as F
@@ -172,6 +172,8 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         max_num_reqs: int,
         prefix: str,
         layer_name: str,
+        *,
+        embedding_factory: Callable[..., nn.Module] | None = None,
     ) -> None:
         super().__init__()
         self.embedding_dim = embedding_dim
@@ -224,12 +226,23 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         )
         divisor = int(config.make_ngram_vocab_size_divisible_by)
         padded_vocab_size = ((total_vocab_size + divisor - 1) // divisor) * divisor
-        self.ngram_embedding = PLEVocabParallelEmbedding(
+        # A quantization backend may supply an instance-local embedding.
+        # With no factory, preserve the upstream dense embedding behavior.
+        factory = (
+            PLEVocabParallelEmbedding
+            if embedding_factory is None
+            else embedding_factory
+        )
+        if not callable(factory):
+            raise TypeError("PLE embedding factory must be callable")
+        self.ngram_embedding = factory(
             padded_vocab_size,
             self.head_dim,
             padding_size=divisor,
             prefix=f"{prefix}.ngram_embedding",
         )
+        if not isinstance(self.ngram_embedding, nn.Module):
+            raise TypeError("PLE embedding factory must return a torch.nn.Module")
         self.register_buffer(
             "positions_buffer",
             torch.arange(max_total_tokens, dtype=torch.int64),
@@ -452,7 +465,12 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
         self.conv_state_len = (self.conv_kernel_size - 1) * self.short_conv_dilation
         self.num_spec_tokens = vllm_config.num_speculative_tokens
         self.activation = "silu"
-        self.ple_embedding: nn.Module = Qwen4ExpNGramEmbedding(
+        ngram_factory = getattr(quant_config, "create_qwen4_ple_ngram", None)
+        if ngram_factory is None:
+            ngram_factory = Qwen4ExpNGramEmbedding
+        if not callable(ngram_factory):
+            raise TypeError("Qwen4 PLE ngram factory must be callable")
+        self.ple_embedding: nn.Module = ngram_factory(
             config,
             int(config.ple_embed_dim),
             self.ple_dense_layer_id,
@@ -461,6 +479,10 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
             f"{prefix}.ple_embedding",
             prefix,
         )
+        if not isinstance(self.ple_embedding, Qwen4ExpNGramEmbedding):
+            raise TypeError(
+                "Qwen4 PLE ngram factory must return a Qwen4ExpNGramEmbedding"
+            )
         self.key_proj = ReplicatedLinear(
             int(config.ple_embed_dim),
             self.hc_hidden_size,

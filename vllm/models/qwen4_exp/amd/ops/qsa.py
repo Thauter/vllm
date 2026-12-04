@@ -881,6 +881,14 @@ def qsa_sparse_paged_attention(
         block_n, target_splits, partial_warps = 64, 4, 2
     else:
         block_n, target_splits, partial_warps = 64, 1, 2
+    # gfx1151 WMMA requires at least 16 rows in this BF16 dot tile. A
+    # smaller M causes Triton to emit unsupported matrix-core diagnostics;
+    # masked rows preserve the logical grouped-query output.
+    if current_platform.is_rocm() and block_m < 16:
+        device_arch = torch.cuda.get_device_properties(q.device).gcnArchName
+        if device_arch.split(":", 1)[0] == "gfx1151":
+            block_m = 16
+
     # gfx942 and gfx950 have a 64 KiB LDS limit. One software-pipelining
     # stage keeps the wide TP4 tile within that shared-memory budget.
     partial_stages = 1 if current_platform.is_rocm() else 2

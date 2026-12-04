@@ -16,7 +16,7 @@ from vllm_gguf_plugin.quantization.params import (
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from atoms.read_gguf_records import read_gguf_records
+from qwen4_text.atoms.read_gguf_records import read_gguf_records
 
 
 def layer_stub():

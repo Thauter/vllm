@@ -1,8 +1,9 @@
 # Experimental Qwen4 GGUF and ROCm work
 
-This directory contains work in progress for a maintained vLLM fork. It is not
-a complete model integration and is not installed into Unsloth Studio.
-A fail-closed adapter must reject model weights or capabilities not yet checked.
+This directory contains the local Qwen4 GGUF ROCm integration for this
+vLLM fork. The engine runner has loaded the real UD-Q4_K_XL checkpoint and
+generated text with one AMD Radeon 8060S in eager mode. Image and MTP
+generation remain experimental. The runner is separate from Studio.
 
 The surrounding Git checkout is based on official vLLM v0.30.0
 (ced6857afa0ea7b2e3f0846a62e1394e90f15607), on branch
@@ -36,3 +37,5 @@ The source-test-space runner can explicitly load this checkout's vLLM Python
 modules while borrowing native extensions from the pinned ROCm wheel. The PLE
 model-chain test passed in that overlay. This is not a build of the fork's
 native extensions and is not full-model inference.
+
+See engine-space/README.md for the real text smoke test and command.

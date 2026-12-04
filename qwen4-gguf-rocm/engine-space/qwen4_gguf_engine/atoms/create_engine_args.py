@@ -1,0 +1,36 @@
+"""Build vLLM arguments for a single GPU, eager Qwen4 text engine."""
+
+from pathlib import Path
+
+from vllm.engine.arg_utils import EngineArgs
+
+
+def create(
+    config_dir: Path,
+    weights: Path,
+    *,
+    load_format: str,
+    context_tokens: int,
+    gpu_memory_utilization: float,
+    tokenizer: Path | None,
+) -> EngineArgs:
+    return EngineArgs(
+        model=str(config_dir),
+        model_weights=str(weights),
+        tokenizer=str(tokenizer) if tokenizer is not None else None,
+        tokenizer_mode="hf",
+        skip_tokenizer_init=tokenizer is None,
+        served_model_name=["qwen4-35b-a3b-gguf"],
+        config_format="hf",
+        load_format=load_format,
+        quantization="gguf",
+        dtype="bfloat16",
+        language_model_only=True,
+        max_model_len=context_tokens,
+        max_num_batched_tokens=context_tokens,
+        max_num_seqs=1,
+        enforce_eager=True,
+        enable_prefix_caching=False,
+        gpu_memory_utilization=gpu_memory_utilization,
+        seed=0,
+    )
