@@ -2,7 +2,7 @@
 
 from vllm.config.compilation import CompilationMode, CUDAGraphMode
 
-DECODE_GRAPH_MAX_CONTEXT = 1024
+DECODE_GRAPH_MAX_CONTEXT = 9216
 
 
 def allows(config, *, decode_graphs: bool) -> bool:

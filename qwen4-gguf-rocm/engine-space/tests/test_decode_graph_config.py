@@ -23,8 +23,9 @@ def args_for(max_num_seqs, max_model_len=1024):
 
 
 @pytest.mark.parametrize("slots", [1, 4, 16])
-def test_decode_graphs_keep_vllm_scheduler_slots_and_prefill_budget(slots):
-    args = args_for(slots)
+@pytest.mark.parametrize("context", [1024, 9216])
+def test_decode_graphs_keep_vllm_scheduler_slots_and_prefill_budget(slots, context):
+    args = args_for(slots, context)
     enable(args)
 
     assert args.max_num_seqs == slots
@@ -34,9 +35,9 @@ def test_decode_graphs_keep_vllm_scheduler_slots_and_prefill_budget(slots):
 
 
 def test_decode_graphs_reject_unverified_context_without_mutating_args():
-    args = args_for(4, 1025)
+    args = args_for(4, 9217)
 
-    with pytest.raises(ValueError, match="1024"):
+    with pytest.raises(ValueError, match="9216"):
         enable(args)
 
     assert args.enforce_eager

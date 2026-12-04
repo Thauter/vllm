@@ -91,7 +91,7 @@ GPU memory. Both options use eager execution and the same GGUF decoder.
 ## ROCm decode graphs
 
 Use `--decode-graphs --ple-storage resident` to enable full decode graphs on
-the V2 Model Runner with a context limit of up to 1024 tokens. For longer
+the V2 Model Runner with a context limit of up to 9216 tokens. For longer
 contexts, use the eager profile. vLLM schedules with the same request
 and token budgets. Shapes eligible for a captured graph use replay. The
 remaining batches use eager execution.
