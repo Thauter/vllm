@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import torch
+from qwen4_ple.atoms.execution_mode import allows
 from vllm_gguf_plugin.quantization import GGUFConfig, recursive_replace_vocab_modules
 from vllm_gguf_plugin.weight_utils import get_gguf_shard_files
 
@@ -13,7 +14,6 @@ from qwen4_mtp.atoms.verify_draft_loaded import verify
 from qwen4_mtp.contracts.gguf_to_draft_weights import run as make_weights
 from qwen4_mtp.contracts.metadata_to_mtp_block_map import run as map_block
 from vllm.config import replace
-from vllm.config.compilation import CompilationMode, CUDAGraphMode
 from vllm.model_executor.model_loader import register_model_loader
 from vllm.model_executor.model_loader.base_loader import BaseModelLoader
 from vllm.platforms import current_platform
@@ -25,8 +25,15 @@ class Qwen4GGUFMTPDraftLoader(BaseModelLoader):
     def __init__(self, load_config):
         super().__init__(load_config)
         extra = load_config.model_loader_extra_config
-        if set(extra) != {"checkpoint_index"}:
+        if (
+            not {"checkpoint_index"}
+            <= set(extra)
+            <= {"checkpoint_index", "decode_graphs"}
+        ):
             raise ValueError("MTP draft requires checkpoint_index")
+        self.decode_graphs = extra.get("decode_graphs", False)
+        if type(self.decode_graphs) is not bool:
+            raise ValueError("decode_graphs must be a boolean")
         self.index = Path(extra["checkpoint_index"])
         self.path = None
         self.names = None
@@ -66,12 +73,16 @@ class Qwen4GGUFMTPDraftLoader(BaseModelLoader):
             or not isinstance(vllm_config.quant_config, GGUFConfig)
             or vllm_config.speculative_config is None
             or vllm_config.parallel_config.world_size != 1
-            or not model_config.enforce_eager
-            or vllm_config.compilation_config.mode != CompilationMode.NONE
-            or vllm_config.compilation_config.cudagraph_mode != CUDAGraphMode.NONE
+            or model_config.enforce_eager == self.decode_graphs
+            or (self.decode_graphs and not vllm_config.use_v2_model_runner)
+            or not allows(
+                vllm_config.compilation_config, decode_graphs=self.decode_graphs
+            )
             or model_config.dtype not in (torch.bfloat16, torch.float16)
         ):
-            raise ValueError("MTP draft requires eager single-GPU ROCm GGUF")
+            raise ValueError(
+                "MTP draft requires single-GPU ROCm GGUF in its selected execution mode"
+            )
         self.path = self._first(model_config)
         with self.index.open(encoding="utf-8") as source:
             index = json.load(source)

@@ -13,7 +13,10 @@ def create(
     context_tokens: int,
     gpu_memory_utilization: float,
     tokenizer: Path | None,
+    max_num_seqs: int = 1,
 ) -> EngineArgs:
+    if type(max_num_seqs) is not int or max_num_seqs < 1:
+        raise ValueError("max_num_seqs must be a positive integer")
     return EngineArgs(
         model=str(config_dir),
         model_weights=str(weights),
@@ -28,7 +31,7 @@ def create(
         language_model_only=True,
         max_model_len=context_tokens,
         max_num_batched_tokens=context_tokens,
-        max_num_seqs=1,
+        max_num_seqs=max_num_seqs,
         enforce_eager=True,
         enable_prefix_caching=False,
         gpu_memory_utilization=gpu_memory_utilization,

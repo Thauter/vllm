@@ -7,6 +7,7 @@ from pathlib import Path
 from vllm import LLM, envs
 
 from ..loader import LOAD_FORMAT, register
+from .args_to_decode_graphs import enable as enable_decode_graphs
 from .config_to_engine_args import open_args
 from .config_to_speculative import configure
 
@@ -23,6 +24,8 @@ def open_engine(
     mmproj: Path | None = None,
     mtp: bool = False,
     ple_storage: str = "disk",
+    max_num_seqs: int = 1,
+    decode_graphs: bool = False,
 ) -> Iterator[LLM]:
     if envs.VLLM_ENABLE_V1_MULTIPROCESSING:
         raise ValueError("Use VLLM_ENABLE_V1_MULTIPROCESSING=0 for this local runner")
@@ -35,6 +38,7 @@ def open_engine(
         gpu_memory_utilization=gpu_memory_utilization,
         tokenizer=tokenizer,
         image_mode=mmproj is not None,
+        max_num_seqs=max_num_seqs,
     ) as args:
         args.model_loader_extra_config = {
             "checkpoint_index": str(checkpoint_index.absolute()),
@@ -44,4 +48,6 @@ def open_engine(
             args.model_loader_extra_config["mmproj"] = str(mmproj.absolute())
         if mtp:
             configure(args, checkpoint_index)
+        if decode_graphs:
+            enable_decode_graphs(args)
         yield LLM.from_engine_args(args)

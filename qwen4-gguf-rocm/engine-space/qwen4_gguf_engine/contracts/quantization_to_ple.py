@@ -11,7 +11,11 @@ from qwen4_ple.vllm_adapter import Qwen4PLEGather
 
 @contextmanager
 def configure(
-    paths: tuple[str, str], vllm_config, *, storage: str = "disk"
+    paths: tuple[str, str],
+    vllm_config,
+    *,
+    storage: str = "disk",
+    decode_graphs: bool = False,
 ) -> Iterator[None]:
     quant = vllm_config.quant_config
     if hasattr(quant, "create_qwen4_ple_ngram"):
@@ -30,6 +34,7 @@ def configure(
             gather_factory,
             dtype=vllm_config.model_config.dtype,
             backend="gpu",
+            decode_graphs=decode_graphs,
         )
         yield
     finally:

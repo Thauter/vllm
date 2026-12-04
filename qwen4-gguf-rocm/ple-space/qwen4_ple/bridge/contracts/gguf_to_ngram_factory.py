@@ -2,7 +2,7 @@
 
 import torch
 
-from vllm.config.compilation import CompilationMode, CUDAGraphMode
+from qwen4_ple.atoms.execution_mode import allows
 from vllm.models.qwen4_exp.amd.ple_layer import Qwen4ExpNGramEmbedding
 
 from .headers_to_pair import read_pair
@@ -18,6 +18,7 @@ def build(
     dtype=torch.bfloat16,
     backend="gpu",
     batch_size=256,
+    decode_graphs=False,
 ):
     """Return a callable for GGUFConfig.create_qwen4_ple_ngram.
 
@@ -47,16 +48,15 @@ def build(
         batch_size,
         gather_factory,
         lambda: True,
+        decode_graphs=decode_graphs,
     )
 
     def make(*args, **kwargs):
-        if (
-            vllm_config.parallel_config.tensor_parallel_size != 1
-            or vllm_config.compilation_config.mode != CompilationMode.NONE
-            or vllm_config.compilation_config.cudagraph_mode != CUDAGraphMode.NONE
+        if vllm_config.parallel_config.tensor_parallel_size != 1 or not allows(
+            vllm_config.compilation_config, decode_graphs=decode_graphs
         ):
             raise ValueError(
-                "experimental GGUF PLE requires TP=1 and eager mode without GPU graphs"
+                "Experimental GGUF PLE requires TP=1 and its selected execution mode"
             )
         return cls(*args, **kwargs)
 

@@ -23,6 +23,7 @@ def generate(
     image: Path | None = None,
     mtp: bool = False,
     ple_storage: str = "disk",
+    decode_graphs: bool = False,
 ):
     if (mmproj is None) != (image is None):
         raise ValueError("Pass both a GGUF projector and an image")
@@ -42,6 +43,7 @@ def generate(
         mmproj=mmproj,
         mtp=mtp,
         ple_storage=ple_storage,
+        decode_graphs=decode_graphs,
     ) as engine:
         results = engine.generate(
             [request],

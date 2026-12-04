@@ -87,3 +87,16 @@ cache. For the verified UD-Q4_K_XL snapshot this adds 10.73 GiB of GPU
 memory. The table stays bound to the checkpoint loaded by that engine.
 The default `--ple-storage disk` reads packed rows on demand and uses less
 GPU memory. Both options use eager execution and the same GGUF decoder.
+
+## ROCm decode graphs
+
+Use `--decode-graphs --ple-storage resident` to enable full decode graphs on
+the V2 Model Runner with a context limit of up to 1024 tokens. For longer
+contexts, use the eager profile. vLLM schedules with the same request
+and token budgets. Shapes eligible for a captured graph use replay. The
+remaining batches use eager execution.
+
+In Python, `open_engine(..., max_num_seqs=4, decode_graphs=True,
+ple_storage="resident")` gives the vLLM scheduler four concurrent sequences.
+The graph capture limit is independent of the request limit. Enabling graph
+capture adds GPU memory for replay buffers.

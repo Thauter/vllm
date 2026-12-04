@@ -18,6 +18,8 @@ def bind_ngram_class(
     batch_size,
     gather_factory,
     scope_is_active,
+    *,
+    decode_graphs=False,
 ):
     import inspect
 
@@ -121,7 +123,8 @@ def bind_ngram_class(
     def forward(self, *args, **kwargs):
         input_ids = args[0] if args else kwargs.get("input_ids")
         if (
-            isinstance(input_ids, torch.Tensor)
+            not decode_graphs
+            and isinstance(input_ids, torch.Tensor)
             and input_ids.is_cuda
             and torch.cuda.is_current_stream_capturing()
         ):

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from qwen4_ple.atoms.execution_mode import DECODE_GRAPH_MAX_CONTEXT, allows
 from vllm_gguf_plugin.quantization import GGUFConfig, recursive_replace_vocab_modules
 from vllm_gguf_plugin.weight_utils import (
     get_gguf_shard_files,
@@ -33,14 +34,17 @@ class Qwen4GGUFLoader(BaseModelLoader):
         if (
             not {"checkpoint_index"}
             <= set(extra)
-            <= {"checkpoint_index", "mmproj", "ple_storage"}
+            <= {"checkpoint_index", "mmproj", "ple_storage", "decode_graphs"}
         ):
-            raise ValueError(
-                "Expected checkpoint_index, optional mmproj and ple_storage"
-            )
+            raise ValueError("Unexpected Qwen4 GGUF loader options")
         self.ple_storage = extra.get("ple_storage", "disk")
         if self.ple_storage not in ("disk", "resident"):
             raise ValueError("ple_storage must be disk or resident")
+        self.decode_graphs = extra.get("decode_graphs", False)
+        if type(self.decode_graphs) is not bool:
+            raise ValueError("decode_graphs must be a boolean")
+        if self.decode_graphs and self.ple_storage != "resident":
+            raise ValueError("Decode graphs require resident PLE")
         self.index = Path(extra["checkpoint_index"])
         self.mmproj = Path(extra["mmproj"]) if "mmproj" in extra else None
         self.vision_plan = None
@@ -63,7 +67,12 @@ class Qwen4GGUFLoader(BaseModelLoader):
     def create_model(
         self, vllm_config: VllmConfig, model_config: ModelConfig, prefix: str = ""
     ):
-        with configure(self.paths, vllm_config, storage=self.ple_storage):
+        with configure(
+            self.paths,
+            vllm_config,
+            storage=self.ple_storage,
+            decode_graphs=self.decode_graphs,
+        ):
             model = super().create_model(vllm_config, model_config, prefix)
         recursive_replace_vocab_modules(model, vllm_config.quant_config, prefix=prefix)
         return model
@@ -88,10 +97,19 @@ class Qwen4GGUFLoader(BaseModelLoader):
             or multimodal is None
             or multimodal.language_model_only != (self.mmproj is None)
             or vllm_config.parallel_config.world_size != 1
-            or not model_config.enforce_eager
+            or model_config.enforce_eager == self.decode_graphs
+            or (self.decode_graphs and not vllm_config.use_v2_model_runner)
+            or not allows(
+                vllm_config.compilation_config, decode_graphs=self.decode_graphs
+            )
         ):
             raise ValueError(
-                "Qwen4 GGUF requires eager single-GPU ROCm with explicit modality"
+                "Qwen4 GGUF requires single-GPU ROCm with explicit modality "
+                "and its selected execution mode"
+            )
+        if self.decode_graphs and model_config.max_model_len > DECODE_GRAPH_MAX_CONTEXT:
+            raise ValueError(
+                f"Decode graphs support context limits up to {DECODE_GRAPH_MAX_CONTEXT}"
             )
         spec = vllm_config.speculative_config
         if spec is not None:
@@ -102,6 +120,10 @@ class Qwen4GGUFLoader(BaseModelLoader):
                 or spec.num_speculative_tokens != 1
                 or spec.draft_load_config is None
                 or spec.draft_load_config.load_format != MTP_LOAD_FORMAT
+                or spec.draft_load_config.model_loader_extra_config.get(
+                    "decode_graphs", False
+                )
+                is not self.decode_graphs
             ):
                 raise ValueError("Unsupported Qwen4 GGUF MTP configuration")
         text = model_config.hf_config.get_text_config()
