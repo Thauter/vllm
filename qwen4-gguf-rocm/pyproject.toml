@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77,<81", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "thauter-qwen4-gguf-rocm"
+version = "0.1.0"
+description = "Qwen4 GGUF model loading for Thauter's vLLM ROCm fork"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "vllm>=0.30.0,<0.31",
+    "vllm-gguf-plugin==0.0.5",
+    "gguf==0.19.0",
+]
+
+[project.scripts]
+qwen4-vllm-gguf = "qwen4_gguf_engine.cli:main"
+
+[tool.setuptools.packages.find]
+where = [
+    "backbone-space",
+    "engine-space",
+    "mmproj-space",
+    "mtp-space",
+    "ple-space",
+    "text-space",
+]
+include = [
+    "qwen4_backbone*",
+    "qwen4_gguf_engine*",
+    "qwen4_gguf_mmproj*",
+    "qwen4_mtp*",
+    "qwen4_ple*",
+    "qwen4_text*",
+]

@@ -1,11 +1,11 @@
-"""Load Qwen4 through the vLLM engine and generate one deterministic response."""
+"""Use the local vLLM engine for one deterministic response."""
 
 from pathlib import Path
 
-from vllm import LLM, SamplingParams, envs
+from vllm import SamplingParams
 
-from ..loader import LOAD_FORMAT, register
-from .config_to_engine_args import open_args
+from ..atoms.read_image import read as read_image
+from .config_to_engine import open_engine
 
 
 def generate(
@@ -18,24 +18,28 @@ def generate(
     max_tokens: int,
     context_tokens: int,
     gpu_memory_utilization: float,
+    mmproj: Path | None = None,
+    image: Path | None = None,
 ):
-    if envs.VLLM_ENABLE_V1_MULTIPROCESSING:
-        raise ValueError("Use VLLM_ENABLE_V1_MULTIPROCESSING=0 for this local runner")
-    register()
-    with open_args(
+    if (mmproj is None) != (image is None):
+        raise ValueError("Pass both a GGUF projector and an image")
+    request = prompt
+    if image is not None:
+        request = {
+            "prompt": "<|vision_start|><|image_pad|><|vision_end|>" + prompt,
+            "multi_modal_data": {"image": read_image(image)},
+        }
+    with open_engine(
         source_config,
         first_shard,
-        load_format=LOAD_FORMAT,
+        checkpoint_index,
+        tokenizer,
         context_tokens=context_tokens,
         gpu_memory_utilization=gpu_memory_utilization,
-        tokenizer=tokenizer,
-    ) as args:
-        args.model_loader_extra_config = {
-            "checkpoint_index": str(checkpoint_index.absolute())
-        }
-        engine = LLM.from_engine_args(args)
+        mmproj=mmproj,
+    ) as engine:
         results = engine.generate(
-            [prompt],
+            [request],
             SamplingParams(temperature=0.0, max_tokens=max_tokens),
             use_tqdm=False,
         )

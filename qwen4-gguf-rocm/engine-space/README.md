@@ -1,11 +1,11 @@
-# Qwen4 GGUF ROCm text runner
+# Qwen4 GGUF ROCm runner
 
 `run.py` checks the official Qwen4 Hugging Face configuration and the path to
 the first local GGUF shard. With an explicit index it checks the two-shard
 inventory. With a prompt and tokenizer it uses vLLM's offline generation entry
 point and selects the private `qwen4_gguf_rocm` loader. The loader preserves the
 external GGUF plugin's default load format and requires eager execution, a
-single ROCm GPU and text-only mode.
+single ROCm GPU, and explicitly selected model assets.
 
 The compact PLE table is opened separately by the model's PLE factory. The
 loader excludes the explicitly checked draft-block inventory when MTP is off.
@@ -43,4 +43,19 @@ With the flags above plus `--tokenizer /absolute/path/to/tokenizer-compat
 ` Paris. The capital of Spain is Madrid`. It used 22.9 GiB for model loading
 and allocated 26.31 GiB for the KV cache with the default GPU utilization and
 256-token context. The smoke test used fork Python code and the existing
-ROCm wheel extensions. Image and MTP inference require separate validation.
+ROCm wheel extensions. MTP inference is tracked separately.
+
+## Verified image run
+
+Include the mmproj-space package on PYTHONPATH for checkout testing, or
+install the companion wheel. Pass both `--mmproj /path/to/mmproj-BF16.gguf`
+and `--image /path/to/image.png` along with the prompt. For images, the
+tokenizer directory also holds the official model's preprocessor, processor
+and video preprocessor JSON files. The runner copies those files with the
+matching tokenizer assets into its temporary model directory.
+
+With the same Qwen4 GGUF and real BF16 projector, a 256×256 red and blue
+image each yielded its own color for the same prompt. The model (including
+vision) used 24.12 GiB on the AMD Radeon 8060S. The image path permits one
+image per prompt, up to 256×256 pixels after preprocessing. Video and exact
+equivalence to the official Qwen4 chat processor were outside this test.

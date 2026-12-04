@@ -141,8 +141,19 @@ def test_version_and_plugin_api_changes_fail_closed():
         "torch": "2.12.0+git6bbd260",
     }
     validate_versions(versions)
+    validate_versions(dict(versions, vllm="0.30.0+rocm723.thauter.1d2585012"))
+    for invalid in (
+        "0.31.0",
+        "0.30.0+rocm723.thauter.1d258501",
+        "0.30.0+rocm723.thauter.1d258501g",
+        "0.30.0+rocm723.thauter.1d2585012.extra",
+        "0.30.0+rocm724.thauter.1d2585012",
+        None,
+    ):
+        with pytest.raises(RuntimeError):
+            validate_versions(dict(versions, vllm=invalid))
     with pytest.raises(RuntimeError):
-        validate_versions(dict(versions, vllm="0.31.0"))
+        validate_versions(dict(versions, gguf="0.19.1"))
     validate_hashes(dict(_EXPECTED))
     with pytest.raises(RuntimeError):
         validate_hashes(dict(_EXPECTED, loader="changed"))
@@ -200,3 +211,40 @@ def test_real_mmproj_metadata_plan_matches_334_tensors():
     )
     assert len(inventory["tensors"]) == len(mapping) == 334
     assert len(set(mapping.values())) == 334
+
+
+def test_composition_preserves_text_and_vision_and_dense_exclusions(vision_fixture):
+    from qwen4_gguf_mmproj.integration import combined_weights, prepare_vision
+
+    mmproj, config_path, _ = vision_fixture
+    plan = prepare_vision(mmproj, config_path)
+    expected = {
+        "visual.blocks.0.attn.qkv",
+        "visual.blocks.0.attn.proj",
+        "visual.blocks.0.mlp.linear_fc1",
+        "visual.blocks.0.mlp.linear_fc2",
+        "visual.merger.linear_fc1",
+        "visual.merger.linear_fc2",
+    }
+    assert set(plan["unquantized_modules"]) == expected
+    text = [
+        ("model.language_model.layers.0.test.weight", torch.ones(1)),
+        ("lm_head.weight", torch.zeros(1)),
+    ]
+    weights = list(combined_weights(iter(text), plan))
+    assert [name for name, _ in weights[:2]] == [name for name, _ in text]
+    assert len(weights) == 23
+    assert all(name.startswith("model.visual.") for name, _ in weights[2:])
+
+
+def test_composition_rejects_wrong_namespace_and_changed_source(vision_fixture):
+    from qwen4_gguf_mmproj.integration import combined_weights, prepare_vision
+
+    mmproj, config_path, _ = vision_fixture
+    plan = prepare_vision(mmproj, config_path)
+    with pytest.raises(ValueError, match="unexpected text weight namespace"):
+        list(combined_weights(iter([("model.visual.fake", torch.ones(1))]), plan))
+    source = os.stat(mmproj)
+    os.utime(mmproj, ns=(source.st_atime_ns, source.st_mtime_ns + 1_000_000))
+    with pytest.raises(ValueError, match="mmproj changed"):
+        combined_weights(iter(()), plan)

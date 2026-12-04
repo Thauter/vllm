@@ -19,6 +19,8 @@ from .atoms.verify_loaded_parameters import verify
 from .contracts.plan_to_weight_stream import iter_weights
 from .contracts.quantization_to_ple import configure
 from .contracts.shards_to_inventory import prepare
+from .contracts.text_to_multimodal_stream import combine
+from .contracts.text_to_multimodal_stream import prepare as prepare_vision
 
 LOAD_FORMAT = "qwen4_gguf_rocm"
 logger = init_logger(__name__)
@@ -28,9 +30,13 @@ class Qwen4GGUFLoader(BaseModelLoader):
     def __init__(self, load_config: LoadConfig) -> None:
         super().__init__(load_config)
         extra = load_config.model_loader_extra_config
-        if set(extra) != {"checkpoint_index"}:
-            raise ValueError("Qwen4 GGUF loader requires checkpoint_index")
+        if not {"checkpoint_index"} <= set(extra) <= {"checkpoint_index", "mmproj"}:
+            raise ValueError(
+                "Qwen4 GGUF loader expects checkpoint_index and optional mmproj"
+            )
         self.index = Path(extra["checkpoint_index"])
+        self.mmproj = Path(extra["mmproj"]) if "mmproj" in extra else None
+        self.vision_plan = None
         self.mapping = None
         self.paths = None
 
@@ -58,9 +64,10 @@ class Qwen4GGUFLoader(BaseModelLoader):
     def load_weights(self, model, model_config: ModelConfig) -> None:
         if self.paths is None or self.mapping is None:
             raise ValueError("Qwen4 GGUF requires a fresh checked load plan")
-        loaded = model.load_weights(
-            iter_weights(self.paths, self.mapping, model_config)
-        )
+        weights = iter_weights(self.paths, self.mapping, model_config)
+        if self.vision_plan is not None:
+            weights = combine(weights, self.vision_plan)
+        loaded = model.load_weights(weights)
         verify(dict(model.named_parameters()), loaded)
 
     def load_model(
@@ -72,12 +79,14 @@ class Qwen4GGUFLoader(BaseModelLoader):
             not current_platform.is_rocm()
             or not isinstance(quant, GGUFConfig)
             or multimodal is None
-            or not multimodal.language_model_only
+            or multimodal.language_model_only != (self.mmproj is None)
             or vllm_config.speculative_config is not None
             or vllm_config.parallel_config.world_size != 1
             or not model_config.enforce_eager
         ):
-            raise ValueError("Qwen4 GGUF requires single-GPU ROCm eager text-only mode")
+            raise ValueError(
+                "Qwen4 GGUF requires eager single-GPU ROCm with explicit modality"
+            )
         text = model_config.hf_config.get_text_config()
         self.paths = self._shards(model_config)
         self.mapping = prepare(self.paths, text, self.index)
@@ -101,6 +110,9 @@ class Qwen4GGUFLoader(BaseModelLoader):
             for i, layer in enumerate(text.layer_types)
             if layer == "full_attention"
         )
+        if self.mmproj is not None:
+            self.vision_plan = prepare_vision(self.mmproj, model_config)
+            quant.unquantized_modules.extend(self.vision_plan["unquantized_modules"])
         return super().load_model(vllm_config, model_config, prefix)
 
 

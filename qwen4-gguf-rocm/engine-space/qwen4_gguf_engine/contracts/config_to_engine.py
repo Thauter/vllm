@@ -1,0 +1,41 @@
+"""Open the local vLLM engine with checked model assets."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from vllm import LLM, envs
+
+from ..loader import LOAD_FORMAT, register
+from .config_to_engine_args import open_args
+
+
+@contextmanager
+def open_engine(
+    source_config: Path,
+    first_shard: Path,
+    checkpoint_index: Path,
+    tokenizer: Path,
+    *,
+    context_tokens: int,
+    gpu_memory_utilization: float,
+    mmproj: Path | None = None,
+) -> Iterator[LLM]:
+    if envs.VLLM_ENABLE_V1_MULTIPROCESSING:
+        raise ValueError("Use VLLM_ENABLE_V1_MULTIPROCESSING=0 for this local runner")
+    register()
+    with open_args(
+        source_config,
+        first_shard,
+        load_format=LOAD_FORMAT,
+        context_tokens=context_tokens,
+        gpu_memory_utilization=gpu_memory_utilization,
+        tokenizer=tokenizer,
+        image_mode=mmproj is not None,
+    ) as args:
+        args.model_loader_extra_config = {
+            "checkpoint_index": str(checkpoint_index.absolute())
+        }
+        if mmproj is not None:
+            args.model_loader_extra_config["mmproj"] = str(mmproj.absolute())
+        yield LLM.from_engine_args(args)

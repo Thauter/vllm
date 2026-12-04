@@ -50,9 +50,9 @@ so the unbuilt source checkout does not shadow that pinned wheel:
       "$REPO/.venv/bin/python" -m pytest -q \
       "$REPO/qwen4-gguf-rocm/mmproj-space/tests/test_mmproj_adapter.py"
 
-Expected: 4 passed, 1 skipped. To include the real local metadata check, set
+Expected: 6 passed, 1 skipped. To include the real local metadata check, set
 QWEN4_MMPROJ and QWEN4_CONFIG to the relevant local files before that command;
-the expected result is 5 passed. No model weights are downloaded by the tests.
+the expected result is 7 passed. No model weights are downloaded by the tests.
 
 
 ## Fork-source test overlay
@@ -61,7 +61,7 @@ The following test-only runner imports vLLM Python modules from this fork and
 loads the existing pinned wheel's compiled native extensions. It prints the
 actual source and native file paths. It does not rebuild native code or install
 the fork. Set QWEN4_MMPROJ and QWEN4_CONFIG to opt into the real 334-tensor
-metadata check; without them it reports 4 passed and 1 skipped.
+metadata check; without them it reports 6 passed and 1 skipped.
 
     REPO="$HOME/qwen4-vllm-gguf-space/vllm-fork-space"
     WHEEL_VLLM="$HOME/.unsloth/studio/engines/vllm/env-dbdae1a425b9474a9eb5b9646304360f/lib/python3.12/site-packages/vllm"
@@ -73,7 +73,33 @@ metadata check; without them it reports 4 passed and 1 skipped.
       --source-dir "$REPO/vllm" --native-dir "$WHEEL_VLLM" \
       "$REPO/qwen4-gguf-rocm/mmproj-space/tests/run_source_overlay.py"
 
-With the local real metadata variables set, this runner passed all five tests.
+With the local real metadata variables set, this runner passed all seven tests.
 The printed Python package path was the fork's vllm/__init__.py; _C.abi3.so and
 _rocm_C.abi3.so were loaded from the pinned Studio wheel. Native binary
 compatibility after later upstream changes must be assessed separately.
+
+## Composing text and vision weights
+
+The public integration API is qwen4_gguf_mmproj.integration:
+
+    plan = prepare_vision(mmproj_path, config_path)
+    # Before model construction, add plan["unquantized_modules"] to the
+    # plugin GGUF quantization config's unquantized module exclusions.
+    weights = combined_weights(text_weight_iterator, plan)
+
+prepare_vision validates GGUF metadata and mapping without loading all weights,
+and returns inventory, mapping, and dense-module exclusions. For the local
+mmproj this identifies 110 dense linear modules. The combined iterator yields
+text weights first (model.language_model.* or lm_head.*) and then vision weights
+(model.visual.*). vision_weights(plan) exposes the vision stream separately.
+Unexpected namespaces and a change to the source file's recorded size or
+modification time fail with an exception. The stream is lazy and non-atomic:
+consumers must discard any partially initialized model on error. Size and
+timestamp checks are not cryptographic or transactional.
+
+The source-overlay tests cover composition and rejection with synthetic inputs
+and verify the real 334-tensor metadata; they do not load the entire text model
+or prove end-to-end image inference. The fork uses Qwen3VLProcessor: its image
+placeholder expansion formula matches the official Qwen4 processor, but the
+Qwen4 processor also has custom chat tokenization and video handling. Those
+paths are not established as equivalent by this test.
