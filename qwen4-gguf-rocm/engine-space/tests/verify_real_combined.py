@@ -56,7 +56,8 @@ def main(
             diff = {key: updated[key] - stats[key] for key in updated}
             print(f"{name}: {answer!r}, MTP={diff}")
             assert answer.strip().lower().startswith(name), (name, answer)
-            assert 0 < diff["accepted_tokens"] <= diff["draft_tokens"], diff
+            assert diff["draft_tokens"] > 0, diff
+            assert 0 <= diff["accepted_tokens"] <= diff["draft_tokens"], diff
             stats = updated
 
 

@@ -68,3 +68,12 @@ block in the same GGUF. For the 16-token greedy text test the verifier
 accepted 7 of 8 draft proposals. The first eight output tokens matched the
 non-MTP smoke test. This test establishes that speculative decoding ran;
 it is not a throughput benchmark.
+
+The same installed V2 engine was tested with the real mmproj and MTP
+enabled together. It completed a text prompt and answered red and blue
+for the two images. The verifier accepted 7/8, 4/4 and 0/2 draft proposals
+respectively. Rejection falls back to the target output, so the correct
+blue response still completes. The draft uses text embeddings and the
+target's hidden states. The run used a 256-token context and disabled
+prefix caching. Model loading, including vision and the draft, used
+24.69 GiB; the KV cache uses additional memory.

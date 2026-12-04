@@ -45,3 +45,15 @@ as the checkout text test. The installed libraries also returned red and
 blue for the respective test images through the real mmproj. These checks
 use the matching external GGUF plugin wheel and the prepared PyTorch/ROCm
 dependencies. They test a local installation with the existing binary ABI.
+
+The full text, image and MTP installation uses the vLLM wheel
+`0.30.0+rocm723.thauter.4a780eb8c` and companion `0.2.0`. The matching
+external GGUF plugin is `0.0.5`. The combined test in
+`../engine-space/tests/verify_real_combined.py` ran from an installed
+environment with no checkout on PYTHONPATH. It completed one text request
+and two image requests, accepting 11 of 14 draft proposals across them.
+
+SHA-256:
+
+- vLLM wheel: `e0d78b9aea8b219033d9cb85e04cf31cd9aa356b930a8b8aa43d5972424d53fd`
+- Companion wheel: `4670dc79a2d175de645716b1f2f590d0e4549786f1f2ed611a23cb40ed35dc31`
