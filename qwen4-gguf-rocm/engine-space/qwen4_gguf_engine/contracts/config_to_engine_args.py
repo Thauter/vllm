@@ -22,6 +22,7 @@ def open_args(
     tokenizer: Path | None,
     image_mode: bool = False,
     max_num_seqs: int = 1,
+    max_num_batched_tokens: int | None = None,
 ) -> Iterator[EngineArgs]:
     # Keep the original shard filename so the GGUF splitter can find its peer.
     first_shard = first_shard.absolute()
@@ -41,6 +42,7 @@ def open_args(
             gpu_memory_utilization=gpu_memory_utilization,
             tokenizer=tokenizer,
             max_num_seqs=max_num_seqs,
+            max_num_batched_tokens=max_num_batched_tokens,
         )
         if image_mode:
             args.language_model_only = False

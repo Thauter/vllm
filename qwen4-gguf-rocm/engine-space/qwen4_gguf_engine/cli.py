@@ -13,6 +13,7 @@ def main() -> None:
     cli.add_argument("--hf-config", required=True, type=Path)
     cli.add_argument("--gguf", required=True, type=Path)
     cli.add_argument("--context-tokens", default=256, type=int)
+    cli.add_argument("--max-num-batched-tokens", type=int)
     cli.add_argument("--gpu-memory-utilization", default=0.45, type=float)
     cli.add_argument("--checkpoint-index", type=Path)
     cli.add_argument("--tokenizer", type=Path)
@@ -55,6 +56,7 @@ def main() -> None:
             mtp=args.mtp,
             ple_storage=args.ple_storage,
             decode_graphs=args.decode_graphs,
+            max_num_batched_tokens=args.max_num_batched_tokens,
         )
         print("Token IDs:", response.token_ids)
         print("Completion:", response.text)
@@ -69,6 +71,7 @@ def main() -> None:
         context_tokens=args.context_tokens,
         gpu_memory_utilization=args.gpu_memory_utilization,
         tokenizer=None,
+        max_num_batched_tokens=args.max_num_batched_tokens,
     ) as engine_args:
         config = engine_args.create_engine_config()
         print("Architecture:", config.model_config.architectures)

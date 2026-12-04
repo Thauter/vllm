@@ -100,3 +100,11 @@ In Python, `open_engine(..., max_num_seqs=4, decode_graphs=True,
 ple_storage="resident")` gives the vLLM scheduler four concurrent sequences.
 The graph capture limit is independent of the request limit. Enabling graph
 capture adds GPU memory for replay buffers.
+
+## Long contexts
+
+With an eager configuration, `--max-num-batched-tokens` sets the vLLM
+scheduler's token budget per step independently of `--context-tokens`.
+For example, a 4096-token batch budget can prefill a 16K context in chunks
+and leaves the concurrent sequence setting independent. The smaller
+workspace leaves more memory for KV cache.

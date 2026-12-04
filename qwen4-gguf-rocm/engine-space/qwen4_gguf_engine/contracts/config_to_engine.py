@@ -25,6 +25,7 @@ def open_engine(
     mtp: bool = False,
     ple_storage: str = "disk",
     max_num_seqs: int = 1,
+    max_num_batched_tokens: int | None = None,
     decode_graphs: bool = False,
 ) -> Iterator[LLM]:
     if envs.VLLM_ENABLE_V1_MULTIPROCESSING:
@@ -39,6 +40,7 @@ def open_engine(
         tokenizer=tokenizer,
         image_mode=mmproj is not None,
         max_num_seqs=max_num_seqs,
+        max_num_batched_tokens=max_num_batched_tokens,
     ) as args:
         args.model_loader_extra_config = {
             "checkpoint_index": str(checkpoint_index.absolute()),

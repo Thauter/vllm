@@ -24,6 +24,7 @@ def generate(
     mtp: bool = False,
     ple_storage: str = "disk",
     decode_graphs: bool = False,
+    max_num_batched_tokens: int | None = None,
 ):
     if (mmproj is None) != (image is None):
         raise ValueError("Pass both a GGUF projector and an image")
@@ -44,6 +45,7 @@ def generate(
         mtp=mtp,
         ple_storage=ple_storage,
         decode_graphs=decode_graphs,
+        max_num_batched_tokens=max_num_batched_tokens,
     ) as engine:
         results = engine.generate(
             [request],
