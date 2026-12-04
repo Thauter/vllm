@@ -12,6 +12,8 @@ from vllm import _custom_ops as ops
 from vllm.platforms import current_platform
 from vllm.triton_utils import HAS_TRITON, tl, triton
 
+from .qsa_index_selection import MAX_CANONICAL_COLUMNS, canonicalize, select_wide_blocks
+
 _LOGITS_WORKSPACE_BYTES = 128 * 1024 * 1024
 _TOPK_WORKSPACE_BYTES = 1024 * 1024
 
@@ -47,9 +49,11 @@ def _qsa_mqa_paged_kernel(
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
     COMPRESS_RATIO: tl.constexpr,
+    SELECTION_TOPK: tl.constexpr,
 ) -> None:
     row = tl.program_id(0)
-    columns = tl.program_id(1) * BLOCK_N + tl.arange(0, BLOCK_N)
+    column_start = tl.program_id(1) * BLOCK_N
+    columns = column_start + tl.arange(0, BLOCK_N)
     dims = tl.arange(0, BLOCK_D)
     request = tl.load(token_to_req_ptr + row)
     safe_request = tl.minimum(tl.maximum(request, 0), num_requests - 1)
@@ -65,50 +69,55 @@ def _qsa_mqa_paged_kernel(
     )
     if tl.program_id(1) == 0:
         tl.store(visible_blocks_ptr + row, visible)
-    logical_page = columns // PAGE_SIZE
-    page_offset = columns % PAGE_SIZE
-    valid = (
-        (row < num_rows)
-        & (columns < num_columns)
-        & (columns < visible)
-        & (request >= 0)
-        & (request < num_requests)
-        & (logical_page < PAGE_TABLE_WIDTH)
-    )
-    safe_logical_page = tl.minimum(logical_page, PAGE_TABLE_WIDTH - 1)
-    physical_page = tl.load(
-        page_table_ptr
-        + safe_request * stride_table_req
-        + safe_logical_page * stride_table_page,
-        mask=valid,
-        other=-1,
-    )
-    valid &= (physical_page >= 0) & (physical_page < num_pages)
-    # physical_page * block stride can overflow int32 for large caches.
-    safe_physical_page = tl.maximum(physical_page, 0).to(tl.int64)
-    score = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    # The native single-block selector and canonicalizer skip these scores.
+    if SELECTION_TOPK > 0 and visible <= SELECTION_TOPK:
+        return
+    logits = tl.full((BLOCK_N,), -float("inf"), dtype=tl.float32)
+    if (column_start < visible) & (request >= 0) & (request < num_requests):
+        logical_page = columns // PAGE_SIZE
+        page_offset = columns % PAGE_SIZE
+        valid = (
+            (row < num_rows)
+            & (columns < num_columns)
+            & (columns < visible)
+            & (request >= 0)
+            & (request < num_requests)
+            & (logical_page < PAGE_TABLE_WIDTH)
+        )
+        safe_logical_page = tl.minimum(logical_page, PAGE_TABLE_WIDTH - 1)
+        physical_page = tl.load(
+            page_table_ptr
+            + safe_request * stride_table_req
+            + safe_logical_page * stride_table_page,
+            mask=valid,
+            other=-1,
+        )
+        valid &= (physical_page >= 0) & (physical_page < num_pages)
+        # physical_page * block stride can overflow int32 for large caches.
+        safe_physical_page = tl.maximum(physical_page, 0).to(tl.int64)
+        score = tl.zeros((BLOCK_N,), dtype=tl.float32)
 
-    for head in tl.static_range(0, NUM_HEADS):
-        query = tl.load(
-            q_ptr + row * stride_q_row + head * stride_q_head + dims * stride_q_dim,
-            mask=dims < HEAD_DIM,
-            other=0.0,
-        ).to(tl.float32)
-        keys = tl.load(
-            k_cache_ptr
-            + safe_physical_page[:, None] * stride_cache_block
-            + page_offset[:, None] * stride_cache_token
-            + dims[None, :] * stride_cache_dim,
-            mask=valid[:, None] & (dims[None, :] < HEAD_DIM),
-            other=0.0,
-        ).to(tl.float32)
-        dot = tl.sum(keys * query[None, :], axis=1)
-        score += tl.maximum(dot, 0.0)
+        for head in tl.static_range(0, NUM_HEADS):
+            query = tl.load(
+                q_ptr + row * stride_q_row + head * stride_q_head + dims * stride_q_dim,
+                mask=dims < HEAD_DIM,
+                other=0.0,
+            ).to(tl.float32)
+            keys = tl.load(
+                k_cache_ptr
+                + safe_physical_page[:, None] * stride_cache_block
+                + page_offset[:, None] * stride_cache_token
+                + dims[None, :] * stride_cache_dim,
+                mask=valid[:, None] & (dims[None, :] < HEAD_DIM),
+                other=0.0,
+            ).to(tl.float32)
+            dot = tl.sum(keys * query[None, :], axis=1)
+            score += tl.maximum(dot, 0.0)
 
-    score /= score_divisor
+        logits = tl.where(valid, score / score_divisor, -float("inf"))
     tl.store(
         logits_ptr + row * stride_logits_row + columns,
-        tl.where(valid, score, -float("inf")),
+        logits,
         mask=(row < num_rows) & (columns < num_columns),
     )
 
@@ -192,6 +201,7 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
     indices_ptr,
     block_table_ptr,
     token_to_req_ptr,
+    logical_positions_ptr,
     partial_output_ptr,
     partial_lse_ptr,
     output_ptr,
@@ -211,6 +221,7 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
     num_cache_blocks,
     num_requests,
     TOPK: tl.constexpr,
+    COMPRESS_RATIO: tl.constexpr,
     PAGE_SIZE: tl.constexpr,
     PAGE_TABLE_WIDTH: tl.constexpr,
     GROUP_SIZE: tl.constexpr,
@@ -248,6 +259,13 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
     # Dynamic bounds avoid padded main-loop iterations for uneven splits.
     split_tile_start = split_id * NUM_TILES // NUM_SPLITS
     split_tile_end = (split_id + 1) * NUM_TILES // NUM_SPLITS
+    if COMPRESS_RATIO > 0:
+        # Expansion writes all visible selections before the padded tail.
+        length = tl.maximum(tl.load(logical_positions_ptr + row) + 1, 0)
+        tail = length % COMPRESS_RATIO
+        block_budget = TOPK - COMPRESS_RATIO + 1
+        selected = tl.minimum(length - tail, block_budget) + tail
+        split_tile_end = tl.minimum(split_tile_end, tl.cdiv(selected, BLOCK_N))
     for tile in range(split_tile_start, split_tile_end):
         columns = tile * BLOCK_N + column_offsets
         logical_token = tl.load(
@@ -598,8 +616,14 @@ def qsa_mqa_paged(
     compress_ratio: int,
     num_columns: int | None = None,
     score_scale: float | None = None,
+    *,
+    selection_topk: int | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Compute QSA scores directly from a paged compressed-key cache."""
+    """Compute QSA scores directly from a paged compressed-key cache.
+
+    A selection-only consumer may skip initializing rows that are already
+    within its top-k budget. It must never read scores from such rows.
+    """
 
     _validate_mqa(q)
     if not q.is_cuda or not HAS_TRITON:
@@ -663,6 +687,7 @@ def qsa_mqa_paged(
         BLOCK_N=block_n,
         BLOCK_D=triton.next_power_of_2(q.shape[2]),
         COMPRESS_RATIO=compress_ratio,
+        SELECTION_TOPK=selection_topk or 0,
         num_warps=4,
     )
     return logits, visible_blocks
@@ -750,7 +775,28 @@ def qsa_select_paged_tokens(
 
     columns = page_table.shape[1] * k_cache.shape[1]
     block_topk = token_topk // compress_ratio
-    rows_per_chunk = max(1, _LOGITS_WORKSPACE_BYTES // max(columns * 4, 1))
+    on_rocm = current_platform.is_rocm()
+    if on_rocm and columns <= block_topk:
+        blocks = torch.arange(block_topk, dtype=torch.int32, device=q.device).expand(
+            rows, -1
+        )
+        return expand_qsa_block_indices_cuda(
+            blocks,
+            query_positions,
+            sequence_lengths,
+            token_to_req,
+            compress_ratio,
+            token_topk,
+            out,
+        )
+
+    wide_rocm = on_rocm and columns > MAX_CANONICAL_COLUMNS
+    # Wide rows use stable sorting and need additional score and index buffers.
+    bytes_per_column = 16 if wide_rocm else 4
+    rows_per_chunk = max(
+        1, _LOGITS_WORKSPACE_BYTES // max(columns * bytes_per_column, 1)
+    )
+    selection_topk = block_topk if on_rocm and not wide_rocm else None
     chunk_rows = min(rows, rows_per_chunk)
     blocks_buffer = torch.empty(
         (chunk_rows, block_topk), dtype=torch.int32, device=q.device
@@ -769,6 +815,7 @@ def qsa_select_paged_tokens(
             query_positions[row_slice],
             sequence_lengths,
             compress_ratio,
+            selection_topk=selection_topk,
         )
         blocks = blocks_buffer[: row_end - row_start]
         use_cooperative_topk = (
@@ -796,6 +843,8 @@ def qsa_select_paged_tokens(
                 block_topk,
                 columns,
             )
+        elif wide_rocm:
+            blocks = select_wide_blocks(logits, visible_blocks, block_topk)
         else:
             ops.top_k_per_row_decode(
                 logits,
@@ -807,6 +856,8 @@ def qsa_select_paged_tokens(
                 logits.stride(1),
                 block_topk,
             )
+            if on_rocm:
+                blocks = canonicalize(logits, visible_blocks, block_topk, blocks)
         expand_qsa_block_indices_cuda(
             blocks,
             query_positions[row_slice],
@@ -827,8 +878,15 @@ def qsa_sparse_paged_attention(
     block_table: torch.Tensor,
     token_to_req: torch.Tensor,
     out: torch.Tensor | None = None,
+    *,
+    logical_positions: torch.Tensor | None = None,
+    compress_ratio: int = 0,
 ) -> torch.Tensor:
-    """Run sparse GQA directly over paged BF16 K/V caches."""
+    """Run sparse GQA directly over paged BF16 K/V caches.
+
+    Logical positions permit skipping trailing tiles when the caller used
+    QSA block expansion to construct its indices.
+    """
 
     if not q.is_cuda or not HAS_TRITON:
         raise RuntimeError("paged QSA sparse attention requires a GPU and Triton")
@@ -855,6 +913,15 @@ def qsa_sparse_paged_attention(
     assert q.stride(2) == k_cache.stride(3) == v_cache.stride(3) == 1
     assert logical_indices.stride(1) == block_table.stride(1) == 1
     assert token_to_req.stride(0) == 1
+    if logical_positions is not None and (
+        logical_positions.shape != token_to_req.shape
+        or logical_positions.device != q.device
+        or logical_positions.stride(0) != 1
+        or compress_ratio <= 0
+        or logical_indices.shape[1] < compress_ratio
+        or (logical_indices.shape[1] - compress_ratio + 1) % compress_ratio
+    ):
+        raise ValueError("QSA logical positions do not match the expanded indices")
     if out is None:
         out = torch.empty_like(q)
     if out.shape != q.shape:
@@ -922,6 +989,7 @@ def qsa_sparse_paged_attention(
         logical_indices,
         block_table,
         token_to_req,
+        logical_positions if logical_positions is not None else token_to_req,
         partial_output,
         partial_lse,
         out,
@@ -941,6 +1009,7 @@ def qsa_sparse_paged_attention(
         k_cache.shape[0],
         block_table.shape[0],
         TOPK=logical_indices.shape[1],
+        COMPRESS_RATIO=compress_ratio if logical_positions is not None else 0,
         PAGE_SIZE=k_cache.shape[1],
         PAGE_TABLE_WIDTH=block_table.shape[1],
         GROUP_SIZE=group_size,

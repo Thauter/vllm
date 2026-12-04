@@ -181,7 +181,35 @@ def test_qsa_rmsnorm_uses_portable_implementation(default_vllm_config) -> None:
     torch.testing.assert_close(output, norm.forward_native(tensor))
 
 
-def test_qsa_selection_uses_portable_topk_on_rocm(
+@requires_qsa_kernels
+def test_qsa_mqa_keeps_invisible_score_tiles_masked() -> None:
+    # Use exact scores and include empty, full, partial and padded rows. A
+    # wholly invisible tile still has to write -inf for public score consumers.
+    page_table = torch.tensor(
+        [[1, 4, 0, 2, 7], [3, 0, 5, 6, 4]], device="cuda", dtype=torch.int32
+    )
+    key_values = torch.arange(8 * 16, device="cuda").reshape(8, 16)
+    cache = key_values[:, :, None, None].expand(-1, -1, 1, 16).to(torch.bfloat16)
+    requests = torch.tensor([0, 0, 0, 0, 1, -1], device="cuda", dtype=torch.int32)
+    positions = torch.tensor([2, 127, 139, 279, 200, 200], device="cuda")
+    lengths = torch.tensor([280, 136], device="cuda", dtype=torch.int32)
+    queries = torch.ones((requests.numel(), 4, 16), device="cuda", dtype=torch.bfloat16)
+
+    logits, visible = qsa_ops.qsa_mqa_paged(
+        queries, cache, page_table, requests, positions, lengths, 4, num_columns=70
+    )
+
+    expected_visible = torch.tensor([0, 32, 35, 70, 34, 0], device="cuda")
+    expected_indices = page_table[requests.clamp_min(0).long()].long()
+    expected = key_values[expected_indices].flatten(1)[:, :70].float() * 16
+    expected.masked_fill_(
+        torch.arange(70, device="cuda") >= expected_visible[:, None], -torch.inf
+    )
+    torch.testing.assert_close(visible, expected_visible.to(visible.dtype))
+    torch.testing.assert_close(logits, expected, rtol=0, atol=0)
+
+
+def test_qsa_selection_canonicalizes_native_topk_on_rocm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rows = 2
@@ -224,9 +252,18 @@ def test_qsa_selection_uses_portable_topk_on_rocm(
         )
         raw_topk_indices.zero_()
 
+    def canonicalize(topk_logits, lengths, count, native_indices):
+        assert topk_logits is logits
+        assert lengths is visible_blocks
+        assert count == block_topk
+        assert native_indices is topk_call["raw_topk_indices"]
+        return blocks
+
     def expand_qsa_block_indices(*args) -> None:
+        assert args[0] is blocks
         args[-1].fill_(-1)
 
+    monkeypatch.setattr(qsa_ops, "canonicalize", canonicalize)
     monkeypatch.setattr(qsa_ops.ops, "top_k_per_row_decode", top_k_per_row_decode)
     monkeypatch.setattr(
         qsa_ops,
@@ -255,6 +292,35 @@ def test_qsa_selection_uses_portable_topk_on_rocm(
     assert topk_call["num_rows"] == rows
     assert topk_call["strides"] == (logits.stride(0), logits.stride(1))
     assert topk_call["topk_tokens"] == block_topk
+
+
+@requires_qsa_kernels
+def test_qsa_topk_ties_use_logical_index_order() -> None:
+    logits = torch.tensor(
+        [
+            [9, 9, 1, 9, 2, 9, 0, 1],
+            [1, 1, 2, 3, 8, 7, 0, 0],
+            [0, 7, 1, 2, 8, 9, 3, 4],
+            [0, 8, 7, 1, 2, 3, 4, 5],
+        ],
+        dtype=torch.float32,
+        device="cuda",
+    )
+    visible = torch.tensor([8, 6, 2, 0], dtype=torch.int32, device="cuda")
+    native = torch.tensor(
+        [[5, 1, 3], [0, 1, 2], [-1, -1, -1], [-1, -1, -1]],
+        dtype=torch.int32,
+        device="cuda",
+    )
+    expected = torch.tensor(
+        [[0, 1, 3], [3, 4, 5], [0, 1, -1], [-1, -1, -1]],
+        dtype=torch.int32,
+        device="cuda",
+    )
+
+    torch.testing.assert_close(
+        qsa_ops.canonicalize(logits, visible, 3, native), expected, rtol=0, atol=0
+    )
 
 
 @requires_qsa_kernels

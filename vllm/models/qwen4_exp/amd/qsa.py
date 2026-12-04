@@ -126,6 +126,9 @@ class Qwen4ExpQSAFlashAttentionImpl(FlashAttentionImpl):
         token_to_req: torch.Tensor,
         output_scale: torch.Tensor | None = None,
         output_block_scale: torch.Tensor | None = None,
+        *,
+        logical_positions: torch.Tensor | None = None,
+        compress_ratio: int = 0,
     ) -> torch.Tensor:
         del key, value
         if output_scale is not None or output_block_scale is not None:
@@ -161,6 +164,8 @@ class Qwen4ExpQSAFlashAttentionImpl(FlashAttentionImpl):
             attn_metadata.block_table,
             token_to_req,
             output[:num_tokens],
+            logical_positions=logical_positions,
+            compress_ratio=compress_ratio,
         )
         return output
 
@@ -378,6 +383,12 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             main_metadata,
             output,
             token_to_req=side_metadata.token_to_req,
+            logical_positions=(
+                side_metadata.logical_positions
+                if side_metadata.num_prefill_tokens and not self.indexer.skip_topk
+                else None
+            ),
+            compress_ratio=self.indexer.compress_ratio,
         )
 
     def forward(
