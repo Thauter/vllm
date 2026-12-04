@@ -12,7 +12,7 @@ def validate(versions: dict[str, str]) -> None:
         raise RuntimeError(f"unsupported vllm version {vllm_version!r}")
 
     expected = {
-        "vllm-gguf-plugin": ("0.0.5", "0.0.5+pairedq8"),
+        "vllm-gguf-plugin": ("0.0.5", "0.0.5+pairedq8", "0.0.5+pairedq8.outputwide"),
         "gguf": ("0.19.0",),
         "torch": ("2.12.0+git6bbd260",),
     }

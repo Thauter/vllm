@@ -1,0 +1,125 @@
+diff --git a/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh b/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh
+index f9f1c73..0cad706 100644
+--- a/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh
++++ b/vllm_gguf_plugin/csrc/gguf/dense_paired_mmvq.cuh
+@@ -54,7 +54,7 @@ static __device__ __forceinline__ void dot_q8_two_q8(
+
+ template <typename scalar_t, int qk, int qi, int vdr, typename weight_t,
+           void (*dot_two)(const weight_t*, const block_q8_1*, const block_q8_1*,
+-                          int, float&, float&)>
++                          int, float&, float&), bool grouped = false>
+ static __global__ void mul_mat_two_vec_q8_1(
+     const weight_t* __restrict__ weights,
+     const block_q8_1* __restrict__ activations,
+@@ -64,11 +64,14 @@ static __global__ void mul_mat_two_vec_q8_1(
+     return;
+   }
+
++  const int first_vector = grouped ? 2 * blockIdx.y : 0;
+   const int padded_cols = (cols + 511) / 512 * 512;
++  const int activation_stride = padded_cols / QK8_1;
++  const block_q8_1* vec0 = activations + first_vector * activation_stride;
+   const int blocks_per_row = cols / qk;
+   const int blocks_per_warp = vdr * WARP_SIZE / qi;
+   const int weight_slot = vdr * (threadIdx.x % (qi / vdr));
+-  const block_q8_1* vec1 = activations + padded_cols / QK8_1;
++  const block_q8_1* vec1 = vec0 + activation_stride;
+   float sum0 = 0.0f;
+   float sum1 = 0.0f;
+   for (int block = threadIdx.x / (qi / vdr); block < blocks_per_row;
+@@ -76,7 +79,7 @@ static __global__ void mul_mat_two_vec_q8_1(
+     const int offset = block * (qk / QK8_1);
+     dot_two(
+         weights + row * blocks_per_row + block,
+-        activations + offset, vec1 + offset, weight_slot, sum0, sum1);
++        vec0 + offset, vec1 + offset, weight_slot, sum0, sum1);
+   }
+
+ #pragma unroll
+@@ -86,8 +89,8 @@ static __global__ void mul_mat_two_vec_q8_1(
+   }
+
+   if (threadIdx.x == 0) {
+-    dst[row] = sum0;
+-    dst[rows + row] = sum1;
++    dst[first_vector * rows + row] = sum0;
++    dst[(first_vector + 1) * rows + row] = sum1;
+   }
+ }
+
+@@ -114,3 +117,25 @@ static void launch_two_vec_q8_0_q8_1(
+       static_cast<const block_q8_0*>(weights),
+       static_cast<const block_q8_1*>(activations), dst, rows, cols);
+ }
++
++// Group existing two-vector dot products without changing their reduction.
++// A single odd tail uses the original MMVQ path.
++template <typename scalar_t>
++static void launch_q8_0_output_pairs(
++    const void* weights, const void* activations, scalar_t* dst, int rows,
++    int cols, int vecs, cudaStream_t stream) {
++  const auto* quantized = static_cast<const block_q8_1*>(activations);
++  const dim3 blocks(rows, vecs / 2, 1);
++  const dim3 threads(WARP_SIZE, 1, 1);
++  mul_mat_two_vec_q8_1<scalar_t, QK8_0, QI8_0, VDR_Q8_0_Q8_1_MMVQ,
++                       block_q8_0, dot_q8_two_q8, true>
++      <<<blocks, threads, 0, stream>>>(
++          static_cast<const block_q8_0*>(weights), quantized, dst, rows, cols);
++  if (vecs % 2 != 0) {
++    const int last_vector = vecs - 1;
++    const int activation_stride = ((cols + 511) / 512 * 512) / QK8_1;
++    mul_mat_vec_q8_0_q8_1_cuda<scalar_t>(
++        weights, quantized + last_vector * activation_stride,
++        dst + last_vector * rows, cols, rows, 1, stream);
++  }
++}
+diff --git a/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu b/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu
+index fcf886f..bd8495a 100644
+--- a/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu
++++ b/vllm_gguf_plugin/csrc/gguf/gguf_kernel.cu
+@@ -3,6 +3,7 @@
+
+ #ifdef USE_ROCM
+ #include <cstdlib>
++#include <cstring>
+ #endif
+
+ #include <torch/csrc/inductor/aoti_torch/c/shim.h>
+@@ -113,6 +114,21 @@ static bool paired_dense_enabled(const char* flag) {
+   const char* value = std::getenv(flag);
+   return value != nullptr && value[0] == '1' && value[1] == '\0';
+ }
++
++static bool supports_q8_output_pairs(int32_t device) {
++  static thread_local int32_t cached_device = -1;
++  static thread_local bool cached_support = false;
++  if (device != cached_device) {
++    hipDeviceProp_t properties{};
++    cached_support =
++        hipGetDeviceProperties(&properties, device) == hipSuccess &&
++        properties.warpSize == 32 &&
++        std::strncmp(properties.gcnArchName, "gfx1151", 7) == 0 &&
++        (properties.gcnArchName[7] == '\0' || properties.gcnArchName[7] == ':');
++    cached_device = device;
++  }
++  return cached_support;
++}
+ #endif
+
+ Tensor ggml_mul_mat_vec_a8(Tensor W,  // quant weight
+@@ -153,6 +169,15 @@ Tensor ggml_mul_mat_vec_a8(Tensor W,  // quant weight
+         break;
+       case 8:
+ #ifdef USE_ROCM
++        if (vecs >= 3 && vecs <= 6 && col == 4096 && row == 2048 &&
++            W.sizes()[0] == row && X.scalar_type() == ScalarType::BFloat16 &&
++            paired_dense_enabled("VLLM_GGUF_PAIRED_Q8_OUTPUT") &&
++            supports_q8_output_pairs(device_idx)) {
++          launch_q8_0_output_pairs<scalar_t>(
++              W.data_ptr(), quant_X.data_ptr(),
++              static_cast<scalar_t*>(Y.data_ptr()), row, col, vecs, stream);
++          break;
++        }
+         if (vecs == 2 && col >= 1024 && col % QK8_0 == 0 && row >= 1024 &&
+             W.sizes()[0] == row && paired_dense_enabled("VLLM_GGUF_PAIRED_Q8")) {
+           launch_two_vec_q8_0_q8_1<scalar_t>(

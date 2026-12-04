@@ -142,6 +142,7 @@ def test_version_and_plugin_api_changes_fail_closed():
     }
     validate_versions(versions)
     validate_versions({**versions, "vllm-gguf-plugin": "0.0.5+pairedq8"})
+    validate_versions({**versions, "vllm-gguf-plugin": "0.0.5+pairedq8.outputwide"})
     with pytest.raises(RuntimeError):
         validate_versions({**versions, "vllm-gguf-plugin": "0.0.5+other"})
     validate_versions(dict(versions, vllm="0.30.0+rocm723.thauter.1d2585012"))
