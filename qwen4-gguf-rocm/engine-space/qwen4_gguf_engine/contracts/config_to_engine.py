@@ -8,6 +8,7 @@ from vllm import LLM, envs
 
 from ..loader import LOAD_FORMAT, register
 from .config_to_engine_args import open_args
+from .config_to_speculative import configure
 
 
 @contextmanager
@@ -20,6 +21,7 @@ def open_engine(
     context_tokens: int,
     gpu_memory_utilization: float,
     mmproj: Path | None = None,
+    mtp: bool = False,
 ) -> Iterator[LLM]:
     if envs.VLLM_ENABLE_V1_MULTIPROCESSING:
         raise ValueError("Use VLLM_ENABLE_V1_MULTIPROCESSING=0 for this local runner")
@@ -38,4 +40,6 @@ def open_engine(
         }
         if mmproj is not None:
             args.model_loader_extra_config["mmproj"] = str(mmproj.absolute())
+        if mtp:
+            configure(args, checkpoint_index)
         yield LLM.from_engine_args(args)

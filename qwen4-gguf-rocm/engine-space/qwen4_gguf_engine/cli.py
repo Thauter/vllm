@@ -19,20 +19,23 @@ def main() -> None:
     cli.add_argument("--prompt")
     cli.add_argument("--mmproj", type=Path)
     cli.add_argument("--image", type=Path)
+    cli.add_argument("--mtp", action="store_true")
     cli.add_argument("--max-tokens", default=16, type=int)
     args = cli.parse_args()
     if not current_platform.is_rocm():
         raise RuntimeError("Qwen4 GGUF validation requires ROCm")
 
     load_general_plugins()
-    if args.prompt is None and (args.mmproj is not None or args.image is not None):
-        cli.error("Image generation requires --prompt")
+    if args.prompt is None and (
+        args.mmproj is not None or args.image is not None or args.mtp
+    ):
+        cli.error("Image or MTP generation requires --prompt")
     if args.prompt is not None:
         if args.checkpoint_index is None or args.tokenizer is None:
             cli.error("Text generation requires --checkpoint-index and --tokenizer")
         from qwen4_gguf_engine.contracts.config_to_generation import generate
 
-        response = generate(
+        response, stats = generate(
             args.hf_config,
             args.gguf,
             args.checkpoint_index,
@@ -43,9 +46,12 @@ def main() -> None:
             gpu_memory_utilization=args.gpu_memory_utilization,
             mmproj=args.mmproj,
             image=args.image,
+            mtp=args.mtp,
         )
         print("Token IDs:", response.token_ids)
         print("Completion:", response.text)
+        if stats is not None:
+            print("MTP counters:", stats)
         return
 
     with open_args(

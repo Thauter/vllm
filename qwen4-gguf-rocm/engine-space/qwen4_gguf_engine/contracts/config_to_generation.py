@@ -5,6 +5,7 @@ from pathlib import Path
 from vllm import SamplingParams
 
 from ..atoms.read_image import read as read_image
+from ..atoms.read_speculative_metrics import read as read_metrics
 from .config_to_engine import open_engine
 
 
@@ -20,6 +21,7 @@ def generate(
     gpu_memory_utilization: float,
     mmproj: Path | None = None,
     image: Path | None = None,
+    mtp: bool = False,
 ):
     if (mmproj is None) != (image is None):
         raise ValueError("Pass both a GGUF projector and an image")
@@ -37,10 +39,12 @@ def generate(
         context_tokens=context_tokens,
         gpu_memory_utilization=gpu_memory_utilization,
         mmproj=mmproj,
+        mtp=mtp,
     ) as engine:
         results = engine.generate(
             [request],
             SamplingParams(temperature=0.0, max_tokens=max_tokens),
             use_tqdm=False,
         )
-        return results[0].outputs[0]
+        stats = read_metrics(engine.get_metrics()) if mtp else None
+        return results[0].outputs[0], stats

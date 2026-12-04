@@ -1107,6 +1107,11 @@ class SpeculativeConfig:
         # can not be detected, it will be considered as the "draft_model" by
         # default.
 
+        # Qwen4 GGUF keeps HF configuration and GGUF weights at separate paths.
+        # Preserve that distinction for an implicit same-checkpoint MTP draft.
+        qwen4_gguf_draft_weights = None
+        qwen4_gguf_hf_config_path = None
+
         # infer method from user args
         if self.method is None and SpeculativeConfig._is_custom_proposer_path(
             self.model
@@ -1133,10 +1138,20 @@ class SpeculativeConfig:
                 # model with a local cache dir but keeps the original path
                 # in model_weights), so the draft model can load weights
                 # from the same source as the target model.
-                self.model = (
-                    self.target_model_config.model_weights
-                    or self.target_model_config.model
-                )
+                target = self.target_model_config
+                weights = target.model_weights
+                if (
+                    target.quantization == "gguf"
+                    and getattr(target.hf_config, "model_type", None)
+                    in {"qwen4_exp", "qwen4_exp_text"}
+                    and isinstance(weights, str)
+                    and weights.lower().endswith(".gguf")
+                ):
+                    self.model = target.model
+                    qwen4_gguf_draft_weights = weights
+                    qwen4_gguf_hf_config_path = target.hf_config_path
+                else:
+                    self.model = weights or target.model
                 # Align the quantization of draft model for cases such as
                 # --quantization fp8 with a bf16 checkpoint.
                 if not self.quantization:
@@ -1268,6 +1283,12 @@ class SpeculativeConfig:
                     )
                 self.draft_model_config = ModelConfig(
                     model=self.model,
+                    **(
+                        {"model_weights": qwen4_gguf_draft_weights}
+                        if qwen4_gguf_draft_weights is not None
+                        else {}
+                    ),
+                    hf_config_path=qwen4_gguf_hf_config_path,
                     runner="draft",
                     tokenizer=(
                         self.model

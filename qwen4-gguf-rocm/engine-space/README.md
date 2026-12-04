@@ -59,3 +59,12 @@ image each yielded its own color for the same prompt. The model (including
 vision) used 24.12 GiB on the AMD Radeon 8060S. The image path permits one
 image per prompt, up to 256×256 pixels after preprocessing. Video and exact
 equivalence to the official Qwen4 chat processor were outside this test.
+
+## Verified speculative text run
+
+Set `VLLM_USE_V2_MODEL_RUNNER=1` and add `--mtp` to the text command.
+The current integration uses one draft token per step, drawn from the MTP
+block in the same GGUF. For the 16-token greedy text test the verifier
+accepted 7 of 8 draft proposals. The first eight output tokens matched the
+non-MTP smoke test. This test establishes that speculative decoding ran;
+it is not a throughput benchmark.

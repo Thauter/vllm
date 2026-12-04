@@ -3,8 +3,9 @@
 This directory contains the local Qwen4 GGUF ROCm integration for this
 vLLM fork. The engine runner has loaded the real UD-Q4_K_XL checkpoint and
 generated text with one AMD Radeon 8060S in eager mode. It also loaded a
-real mmproj and answered image questions. MTP generation remains
-experimental. The runner is separate from Studio.
+real mmproj and answered image questions. With V2 Model Runner, MTP
+text generation runs against the draft block in the same GGUF. The runner
+is separate from Studio.
 
 The surrounding Git checkout is based on official vLLM v0.30.0
 (ced6857afa0ea7b2e3f0846a62e1394e90f15607), on branch

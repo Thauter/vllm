@@ -128,7 +128,20 @@ def _make_draft_vllm_config(
     if speculative_config is None or speculative_config.draft_model_config is None:
         raise ValueError("speculative_config.draft_model_config must be set")
 
-    draft_quant_config = get_draft_quant_config(vllm_config)
+    draft_load_config = speculative_config.draft_load_config
+    if (
+        vllm_config.model_config is speculative_config.draft_model_config
+        and draft_load_config is not None
+        and draft_load_config.load_format == "qwen4_gguf_rocm_mtp"
+    ):
+        # The opt-in Qwen4 GGUF loader has already prepared draft-specific
+        # dense exclusions before initializing this draft model. Re-deriving
+        # its quant config here would silently discard that checked plan.
+        draft_quant_config = vllm_config.quant_config
+        if draft_quant_config is None or draft_quant_config.get_name() != "gguf":
+            raise ValueError("Qwen4 GGUF MTP requires its prepared draft quant config")
+    else:
+        draft_quant_config = get_draft_quant_config(vllm_config)
 
     # inject packed and ignored modules to the quantization config of draft model
     if draft_quant_config is not None:

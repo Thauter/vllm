@@ -70,6 +70,15 @@ def maybe_share_target_embed(
         draft_inner.embed_tokens = target_embed
 
 
+def _select_draft_load_config(vllm_config: VllmConfig):
+    """Select the explicitly opted-in Qwen4 GGUF draft loader, if present."""
+    spec = vllm_config.speculative_config
+    draft = spec.draft_load_config if spec is not None else None
+    if draft is not None and draft.load_format == "qwen4_gguf_rocm_mtp":
+        return get_pp_safe_draft_load_config(draft)
+    return get_pp_safe_draft_load_config(vllm_config.load_config)
+
+
 def load_eagle_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Module:
     from vllm.compilation.backends import set_model_tag
 
@@ -104,7 +113,7 @@ def load_eagle_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Mod
                 backend=speculative_config.attention_backend,
             ),
         )
-    draft_load_config = get_pp_safe_draft_load_config(vllm_config.load_config)
+    draft_load_config = _select_draft_load_config(vllm_config)
     if draft_load_config is not vllm_config.load_config:
         vllm_config = replace(vllm_config, load_config=draft_load_config)
     with set_model_tag("eagle_head"):

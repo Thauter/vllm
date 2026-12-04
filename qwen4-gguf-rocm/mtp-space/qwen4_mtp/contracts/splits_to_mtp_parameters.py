@@ -3,8 +3,10 @@
 Input must be exactly a validated Q5_K projection and sidecar. Both halves are
 prepared before output; this is a projection-only subset, not a draft loader.
 """
+
 from qwen4_mtp.contracts.stream_to_typed_projection import run as checked_stream
 from qwen4_mtp.contracts.typed_projection_to_splits import run as split
+
 
 def run(weights, record, text_config):
     weight_type, packed = checked_stream(weights)

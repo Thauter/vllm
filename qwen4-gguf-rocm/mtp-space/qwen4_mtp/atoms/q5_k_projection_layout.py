@@ -1,10 +1,18 @@
 """Validate one Qwen4 GGUF MTP projection and describe its packed row layout."""
+
+
 def q5_k_projection_layout(record, text_config):
     hidden = text_config.get("hidden_size")
     layers = text_config.get("num_hidden_layers")
-    if (not isinstance(hidden, int) or isinstance(hidden, bool) or hidden <= 0
-            or hidden % 256 or not isinstance(layers, int) or isinstance(layers, bool)
-            or layers < 0):
+    if (
+        not isinstance(hidden, int)
+        or isinstance(hidden, bool)
+        or hidden <= 0
+        or hidden % 256
+        or not isinstance(layers, int)
+        or isinstance(layers, bool)
+        or layers < 0
+    ):
         raise ValueError("invalid hidden size or backbone layer count")
     if record.get("name") != f"blk.{layers}.nextn.eh_proj.weight":
         raise ValueError("MTP projection does not belong to the expected block")

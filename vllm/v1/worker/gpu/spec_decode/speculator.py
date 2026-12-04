@@ -57,6 +57,22 @@ def _target_feeds_hc_residual(vllm_config: VllmConfig) -> bool:
     return hasattr(target_cls, "get_mtp_target_hidden_states")
 
 
+def _hc_residual_multiplier(hf_config: Any) -> int:
+    """Validate the Qwen4 MTP HC width advertised to its proposer."""
+    multiplier = getattr(hf_config, "hc_mult", 1)
+    if getattr(hf_config, "model_type", None) == "qwen4_exp_mtp":
+        text_config = getattr(hf_config, "text_config", hf_config)
+        hc_count = getattr(text_config, "hc_count", None)
+        if (
+            type(multiplier) is not int
+            or multiplier <= 0
+            or hc_count is None
+            or multiplier != hc_count
+        ):
+            raise ValueError("Qwen4 MTP hc_mult must match its positive hc_count")
+    return multiplier
+
+
 class BaseSpeculator(ABC):
     @abstractmethod
     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
@@ -125,7 +141,7 @@ class DraftModelSpeculator(BaseSpeculator):
         # (hc_mult=4) but its MTP head consumes the collapsed states, so
         # widening it feeds propose() a 4x-too-wide buffer.
         if _target_feeds_hc_residual(vllm_config):
-            hc_mult = getattr(self.draft_model_config.hf_config, "hc_mult", 1)
+            hc_mult = _hc_residual_multiplier(self.draft_model_config.hf_config)
             self.hidden_size = self.hidden_size * hc_mult
         self.vocab_size = self.draft_model_config.get_vocab_size()
         self.dtype = vllm_config.model_config.dtype

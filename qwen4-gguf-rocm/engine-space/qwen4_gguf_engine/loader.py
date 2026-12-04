@@ -80,13 +80,23 @@ class Qwen4GGUFLoader(BaseModelLoader):
             or not isinstance(quant, GGUFConfig)
             or multimodal is None
             or multimodal.language_model_only != (self.mmproj is None)
-            or vllm_config.speculative_config is not None
             or vllm_config.parallel_config.world_size != 1
             or not model_config.enforce_eager
         ):
             raise ValueError(
                 "Qwen4 GGUF requires eager single-GPU ROCm with explicit modality"
             )
+        spec = vllm_config.speculative_config
+        if spec is not None:
+            from qwen4_mtp.loader import LOAD_FORMAT as MTP_LOAD_FORMAT
+
+            if (
+                spec.method != "mtp"
+                or spec.num_speculative_tokens != 1
+                or spec.draft_load_config is None
+                or spec.draft_load_config.load_format != MTP_LOAD_FORMAT
+            ):
+                raise ValueError("Unsupported Qwen4 GGUF MTP configuration")
         text = model_config.hf_config.get_text_config()
         self.paths = self._shards(model_config)
         self.mapping = prepare(self.paths, text, self.index)
