@@ -37,3 +37,11 @@ For installed-wheel inference, use `qwen4-vllm-gguf` with the same model,
 index, tokenizer and prompt arguments documented in engine-space. The
 source overlay and explicit PYTHONPATH are only needed when testing a
 checkout. Keep the WSL DXG environment and single-process runner setting.
+
+The WSL installation check used vLLM
+`0.30.0+rocm723.thauter.1d2585012` and companion `0.1.0` in an
+isolated environment. The installed command generated the same eight tokens
+as the checkout text test. The installed libraries also returned red and
+blue for the respective test images through the real mmproj. These checks
+use the matching external GGUF plugin wheel and the prepared PyTorch/ROCm
+dependencies. They test a local installation with the existing binary ABI.
